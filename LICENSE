@@ -1,0 +1,51 @@
+LeanSprint Free Use License 1.0
+
+Copyright (c) 2026 Zihang Yin. All rights reserved except as granted below.
+
+Official distribution channel
+https://github.com/jason003355/LeanSprint/releases
+
+1. Scope
+
+This license covers the original LeanSprint release packaging, installer,
+and new material designated under this license by Zihang Yin (the Software).
+It applies from LeanSprint v0.2.0. Section 4 describes the exclusions.
+
+2. Free use
+
+Anyone who obtains the Software from the official channel may download,
+install, run, study and modify it privately, free of charge, for personal,
+academic or commercial purposes. You may make copies for your own use and
+backup. An organization may install it on systems it controls for its own
+internal use. Keep the included licenses, copyright notices and credits.
+You may share links to the official channel without restriction.
+
+Your papers, proofs, Lean projects and other outputs remain yours to use
+and publish, subject to any rights in material included in those outputs.
+
+3. No redistribution
+
+Each recipient must obtain the Software from the official channel.
+Without prior written permission from Zihang Yin, you may not distribute,
+publish, upload, mirror, resell, sublicense, or otherwise supply the Software
+or any substantial part of it to others. This includes free copies, modified
+versions, renamed packages, bundles, repositories, package registries and
+file sharing services. Share the official link instead.
+
+4. Separate rights
+
+These terms do not limit any rights you have under applicable law, under
+a separate license or under the platform rights granted by the GitHub
+Terms of Service. Previously released LeanSprint v0.1.0 material remains
+under its original terms, including the MIT license reproduced
+in LICENSE-MIT. Lean 4 modifications in scripts/kernel are licensed under
+Apache License 2.0. See scripts/kernel/LICENSE and scripts/kernel/NOTICE
+in the distribution. Those components retain their own licenses, including
+the redistribution rights they grant.
+
+5. Warranty
+
+The Software is provided as is, without warranties of any kind, express
+or implied, including merchantability, fitness for a particular purpose
+and noninfringement. To the fullest extent permitted by law, the author is
+not liable for damages arising from use of the Software.

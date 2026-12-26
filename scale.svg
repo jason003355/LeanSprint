@@ -1,0 +1,39 @@
+<svg xmlns="http://www.w3.org/2000/svg" width="1056" height="323" viewBox="0 0 1056 323" role="img" aria-labelledby="title desc">
+  <title id="title">Time to compile the same Lean sources with each compiler</title>
+  <desc id="desc">In each row the longer bar is upstream Lean at 100%. LeanSprint took 10 minutes 57 seconds on 218 modules, 6 minutes 53 seconds on 603 modules, and 26 minutes 32 seconds on 1,096 modules. Both compilers reused 217 unchanged modules in the 603-module build.</desc>
+  <rect width="1056" height="323" rx="17" fill="#0c1728"/>
+  <g font-family="Segoe UI, system-ui, Arial, sans-serif" font-size="18" fill="#c9d6e7">
+    <text x="32" y="39" font-weight="600" letter-spacing=".6">Build time</text>
+    <rect x="255" y="26" width="23" height="10" rx="5" fill="#7488ab"/>
+    <text x="288" y="39">Upstream Lean</text>
+    <rect x="500" y="26" width="23" height="10" rx="5" fill="#50e3b5"/>
+    <text x="534" y="39" fill="#72f2cb">LeanSprint</text>
+    <text x="1020" y="39" text-anchor="end">Speedup</text>
+    <path d="M32 59H1020M32 146H1020M32 233H1020" stroke="#2b394e"/>
+    <g transform="translate(0 102)">
+      <text x="32" y="7" fill="#f4f8ff" font-size="22" font-weight="600">218 modules</text>
+      <rect x="255" y="-19" width="421" height="12" rx="6" fill="#7488ab"/>
+      <rect x="255" y="8" width="91.3" height="12" rx="6" fill="#50e3b5"/>
+      <text x="695" y="-6" font-size="19">50m 32s</text>
+      <text x="365.3" y="21" fill="#86f4d2" font-size="19" font-weight="600">10m 57s</text>
+      <text x="1020" y="12" text-anchor="end" fill="#f4f8ff" font-size="35" font-weight="700">4.61×</text>
+    </g>
+    <g transform="translate(0 189)">
+      <text x="32" y="-2" fill="#f4f8ff" font-size="22" font-weight="600">603 modules</text>
+      <text x="32" y="21" font-size="16">217 reused by both</text>
+      <rect x="255" y="-19" width="421" height="12" rx="6" fill="#7488ab"/>
+      <rect x="255" y="8" width="60.6" height="12" rx="6" fill="#50e3b5"/>
+      <text x="695" y="-6" font-size="19">47m 50s</text>
+      <text x="334.6" y="21" fill="#86f4d2" font-size="19" font-weight="600">6m 53s</text>
+      <text x="1020" y="12" text-anchor="end" fill="#f4f8ff" font-size="35" font-weight="700">6.94×</text>
+    </g>
+    <g transform="translate(0 276)">
+      <text x="32" y="7" fill="#f4f8ff" font-size="22" font-weight="600">1,096 modules</text>
+      <rect x="255" y="-19" width="421" height="12" rx="6" fill="#7488ab"/>
+      <rect x="255" y="8" width="73.3" height="12" rx="6" fill="#50e3b5"/>
+      <text x="695" y="-6" font-size="19">2h 32m 21s</text>
+      <text x="347.3" y="21" fill="#86f4d2" font-size="19" font-weight="600">26m 32s</text>
+      <text x="1020" y="12" text-anchor="end" fill="#f4f8ff" font-size="35" font-weight="700">5.74×</text>
+    </g>
+  </g>
+</svg>
