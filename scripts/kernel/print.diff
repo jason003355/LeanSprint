@@ -1,0 +1,39 @@
+--- a/Lean/Elab/Print.lean
++++ b/Lean/Elab/Print.lean
+@@ -299,0 +300,33 @@
++-- Reuse results only on this environment branch. Kernel declarations
++-- are immutable. No entry is serialized, shared across branches with
++-- different proofs, or added before the full dependency walk finishes.
++private builtin_initialize printProofAxioms : EnvExtension (NameMap (Array Name)) ←
++  registerEnvExtension (pure {})
++
++private partial def proofAxioms (kernel : Kernel.Environment) (visiting : NameSet)
++    (name : Name) : StateRefT (NameMap (Array Name)) CommandElabM (Array Name) := do
++  if let some r := (← get).find? name then return r
++  let result ← match kernel.constants.map₂.find? name with
++    | some (.thmInfo info) =>
++      if visiting.contains name then collectAxioms name else do
++        let path := visiting.insert name
++        let mut result : NameSet := {}
++        for ref in info.type.getUsedConstants ++ info.value.getUsedConstants do
++          for ax in ← proofAxioms kernel path ref do
++            result := result.insert ax
++        pure (result.toArray.qsort Name.lt)
++    | _ => collectAxioms name
++  modify (·.insert name result)
++  return result
++
++private def printLocalAxioms (constName : Name) : CommandElabM Unit := do
++  let env ← getEnv
++  if (env.getModuleIdxFor? constName).isSome then return ← printAxiomsOf constName
++  let (axioms, cache) ←
++    (proofAxioms (env.setExporting false).toKernelEnv {} constName).run (printProofAxioms.getState env)
++  modifyEnv (printProofAxioms.setState · cache)
++  if axioms.isEmpty then
++    logInfo m!"'{constName}' does not depend on any axioms"
++  else
++    logInfo m!"'{constName}' depends on axioms: {axioms.qsort Name.lt |>.map MessageData.ofConstName |>.toList}"
++
+@@ -303 +336 @@
+-    cs.forM printAxiomsOf
++    cs.forM printLocalAxioms

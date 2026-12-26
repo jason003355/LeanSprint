@@ -1,0 +1,6 @@
+name = "triangle-demo"
+defaultTargets = ["Triangle.Main"]
+
+[[lean_lib]]
+name = "Triangle"
+globs = ["Triangle.*"]

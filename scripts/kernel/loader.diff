@@ -1,0 +1,72 @@
+--- a/Lean/Environment.lean
++++ b/Lean/Environment.lean
+@@ -2443 +2443,4 @@
+-private def readModuleDataPartsOfMod (mod : Name) : IO (Array (ModuleData × CompactedRegion)) := do
++@[extern "leansprint_packed_path"]
++private opaque packedPath (file : @& System.FilePath) : Bool
++
++private def readModuleDataPartsOfMod (mod : Name) (exportOnly : Bool) : IO (Array (ModuleData × CompactedRegion)) := do
+@@ -2445,2 +2448,3 @@
+-  unless (← mFile.pathExists) do
+-    throw <| IO.userError s!"object file '{mFile}' of module {mod} does not exist"
++  unless packedPath mFile do
++    unless (← mFile.pathExists) do
++      throw <| IO.userError s!"object file '{mFile}' of module {mod} does not exist"
+@@ -2448 +2452 @@
+-  if !main.1.isModule then
++  if exportOnly || !main.1.isModule then
+@@ -2450,2 +2454,3 @@
+-  -- Opportunistically load all available parts.
+-  -- Necessary because the import level may be upgraded a later import.
++  -- For exported modules without a direct import-all edge, importAll
++  -- stays false throughout the traversal. Otherwise load all parts so
++  -- that a later edge can upgrade the import level.
+@@ -2463,2 +2468,2 @@
+-  unless (← irSigFile.pathExists) do
+-    return #[]
++  unless packedPath irSigFile do
++    unless (← irSigFile.pathExists) do return #[]
+@@ -2466,2 +2471,3 @@
+-  -- Opportunistically load all available parts.
+-  -- Necessary because the import level may be upgraded a later import.
++  -- For exported modules without a direct import-all edge, importAll
++  -- stays false throughout the traversal. Otherwise load all parts so
++  -- that a later edge can upgrade the import level.
+@@ -2603 +2609 @@
+-      readModuleDataPartsOfMod i.module
++      readModuleDataPartsOfMod i.module (globalLevel == .exported && !(imports.any (·.importAll)))
+--- a/library/module.cpp
++++ b/library/module.cpp
+@@ -445,0 +446,2 @@
++#include "regions.h"
++
+@@ -455,0 +458,15 @@
++        bool deps_fixed = true;
++        for (auto const & dep : dep_regions)
++            if (dep.begin != dep.base_addr) { deps_fixed = false; break; }
++        auto const & library = lf_library();
++        size_t raw_size;
++        if (char * data = deps_fixed ? library.read(olean_fn, raw_size) : nullptr) {
++            region_reader reader(raw_size - sizeof(olean_header), data + sizeof(olean_header),
++                data + sizeof(olean_header), std::move(dep_regions), {}, {});
++            object * mod = reader.read();
++            object * pair = alloc_cnstr(0, 2, 0);
++            cnstr_set(pair, 0, mod);
++            cnstr_set(pair, 1, mk_compacted_region(ofname, mod, data,
++                reinterpret_cast<size_t>(data), raw_size, true));
++            return io_result_mk_ok(pair);
++        }
+@@ -509 +526,5 @@
+-        HANDLE h_map = CreateFileMapping(h_file, NULL, PAGE_WRITECOPY, 0, 0, NULL);
++        // The v2 reader has no fixups when all mappings land exactly at the
++        // saved addresses. Keep COW for v3 closures and relocated parents.
++        bool fixed = header.version == 2 && deps_fixed;
++        HANDLE h_map = CreateFileMapping(h_file, NULL,
++            fixed ? PAGE_READONLY : PAGE_WRITECOPY, 0, 0, NULL);
+@@ -511,4 +532,2 @@
+-            // `FILE_MAP_COPY` already implies read+copy-on-write; OR'ing with `FILE_MAP_READ`
+-            // silently degrades the mapping to read-only and turns the fix-up walk's pointer
+-            // writes into access violations.
+-            buffer = static_cast<char *>(MapViewOfFileEx(h_map, FILE_MAP_COPY, 0, 0, 0, base_addr));
++            buffer = static_cast<char *>(MapViewOfFileEx(h_map,
++                fixed ? FILE_MAP_READ : FILE_MAP_COPY, 0, 0, 0, base_addr));

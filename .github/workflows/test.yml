@@ -1,0 +1,25 @@
+name: LeanSprint tests
+on: [push, pull_request]
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    timeout-minutes: 30
+    steps:
+      - uses: actions/checkout@v6
+        with:
+          persist-credentials: false
+      - uses: leanprover/lean-action@v1
+        with:
+          lake-package-directory: examples
+          auto-config: "false"
+          use-github-cache: "false"
+          use-mathlib-cache: "false"
+      - name: Test proof checks, failure cases and worker recovery
+        run: python3 -B -m unittest discover -s tests -v
+      - name: Verify the example paper
+        working-directory: examples
+        run: python3 -B ../scripts/audit.py claims.json
+      - name: Reuse a proof after a helper rename and verify the project with Lake
+        run: python3 -B examples/revision/demo.py

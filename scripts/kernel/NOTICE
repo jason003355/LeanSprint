@@ -1,0 +1,13 @@
+LeanSprint contains modifications for the Lean 4 compiler and kernel at
+https://github.com/leanprover/lean4/tree/611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9
+
+The affected upstream sources carry the following notices.
+
+Copyright (c) 2013-2015, 2019-2020 Microsoft Corporation. All rights reserved.
+Copyright (c) 2021 Sebastian Ullrich. All rights reserved.
+Authors include Leonardo de Moura, Gabriel Ebner and Sebastian Ullrich.
+The upstream sources and modifications in this directory are distributed
+under the Apache License, Version 2.0. See LICENSE in this directory.
+
+LeanSprint changes expression visitors, module loading, environment indexing
+and axiom reporting. The build uses a private copy of the pinned sources.

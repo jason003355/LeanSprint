@@ -1,0 +1,21 @@
+\documentclass{article}
+\usepackage{amsthm}
+\newtheorem{lemma}{Lemma}
+\begin{document}
+A ledger copies a list of natural-number payments by rebuilding it from the head.
+
+\begin{lemma}\label{lem:entries}
+Copying the ledger preserves the list of payments.
+\end{lemma}
+\begin{proof}
+Induct on the list. The empty list is unchanged. In the nonempty case the first
+payment is copied verbatim. Apply the induction hypothesis to the tail.
+\end{proof}
+
+\begin{lemma}\label{lem:total}
+Copying the ledger preserves the total.
+\end{lemma}
+\begin{proof}
+Use Lemma~\ref{lem:entries} to replace the copied list by the original before summing.
+\end{proof}
+\end{document}

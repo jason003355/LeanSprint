@@ -1,0 +1,516 @@
+{
+  "baseline": "fa72f07",
+  "lean": "4.36.0",
+  "revision": "611c117bfaf7b7ae1cfcf246ce6fba31e8f509e9",
+  "platform": "Windows x64",
+  "cpu": "i9-13950HX",
+  "threads": 4,
+  "submission": "Pool.request (simple), Worker.exchange (file edits)",
+  "simple": [
+    {
+      "before": {
+        "python": "3.12.10",
+        "window_ms": 24,
+        "request_ms": [52.558, 43.875, 50.043, 44.065, 49.637, 45.107, 44.854, 48.541, 53.391, 42.54, 44.966, 52.063, 37.541, 49.039, 46.747],
+        "lean_ms": [10, 8, 11, 7, 10, 9, 8, 8, 9, 11, 9, 14, 6, 8, 8]
+      },
+      "after": {
+        "python": "3.12.10",
+        "window_ms": 0,
+        "request_ms": [14.625, 12.166, 15.698, 13.429, 11.11, 20.941, 13.788, 13.928, 16.547, 12.859, 15.191, 15.233, 15.708, 12.236, 11.958],
+        "lean_ms": [10, 9, 13, 10, 8, 18, 9, 8, 12, 10, 10, 11, 12, 9, 8]
+      }
+    },
+    {
+      "after": {
+        "python": "3.12.10",
+        "window_ms": 0,
+        "request_ms": [6.911, 5.997, 5.983, 6.429, 6.367, 6.334, 5.731, 6.318, 6.085, 6.052, 6.577, 6.258, 6.026, 6.609, 6.709],
+        "lean_ms": [5, 4, 4, 5, 5, 4, 4, 4, 4, 4, 5, 4, 4, 5, 5]
+      },
+      "before": {
+        "python": "3.12.10",
+        "window_ms": 24,
+        "request_ms": [44.702, 41.852, 47.031, 51.14, 45.283, 47.885, 45.03, 44.996, 47.234, 42.861, 43.279, 50.125, 48.361, 46.525, 47.881],
+        "lean_ms": [8, 5, 6, 9, 7, 8, 7, 6, 7, 8, 6, 8, 7, 7, 6]
+      }
+    }
+  ],
+  "cases": {
+    "A1": {
+      "prepare": {
+        "seconds": 92.881,
+        "bytes": 1541281230,
+        "import_ms": 42,
+        "modules": 2695
+      },
+      "runs": [
+        {
+          "after": {
+            "python": "3.12.10",
+            "sha256": "175fe4490babc2bf03ff66356d55b2040e7beccf6227b680de7c7adb141700dd",
+            "binary": "770d2d88dc611732f9d2a9103a9e80af4c76f563125f96d76f2975f9fd620676",
+            "lines": [46, 47, 100],
+            "window_ms": 0,
+            "oracle": false,
+            "first_body_ms": 807.943,
+            "import_ms": [89, 84, 95, 89, 84],
+            "startup_ms": [256.53, 254.78, 290.41, 192.53, 260.55],
+            "early_full_ms": [696.267, 685.232, 703.194, 610.656, 725.095],
+            "late_full_ms": [279.156, 224.389, 238.609, 219.713, 226.093],
+            "early_focus_ms": [89.738, 69.568, 91.307, 58.397, 66.139],
+            "focus_request_ms": 75.32,
+            "full_request_ms": 613.73
+          },
+          "before": {
+            "python": "3.12.10",
+            "sha256": "175fe4490babc2bf03ff66356d55b2040e7beccf6227b680de7c7adb141700dd",
+            "binary": "d8d23848e29f6921a8c5c5cca2126cb92676a91a623252e8080e29b8aab58e59",
+            "lines": [46, 47, 100],
+            "window_ms": 24,
+            "oracle": false,
+            "first_body_ms": 849.638,
+            "import_ms": [231, 236, 227, 235, 234],
+            "startup_ms": [410.35, 419.37, 430.95, 408.83, 419.51],
+            "early_full_ms": [639.728, 719.257, 703.183, 666.167, 707.258],
+            "late_full_ms": [222.064, 205.563, 255.422, 212.661, 263.106],
+            "full_request_ms": 659.42
+          }
+        },
+        {
+          "before": {
+            "python": "3.12.10",
+            "sha256": "175fe4490babc2bf03ff66356d55b2040e7beccf6227b680de7c7adb141700dd",
+            "binary": "d8d23848e29f6921a8c5c5cca2126cb92676a91a623252e8080e29b8aab58e59",
+            "lines": [46, 47, 100],
+            "window_ms": 24,
+            "oracle": false,
+            "first_body_ms": 412.296,
+            "import_ms": [118, 119, 122, 126, 117],
+            "startup_ms": [217.73, 216.69, 218.23, 225.73, 215.54],
+            "early_full_ms": [330.306, 332.853, 337.935, 330.498, 338.836],
+            "late_full_ms": [116.051, 109.35, 116.538, 107.21, 119.273],
+            "full_request_ms": 389.17
+          },
+          "after": {
+            "python": "3.12.10",
+            "sha256": "175fe4490babc2bf03ff66356d55b2040e7beccf6227b680de7c7adb141700dd",
+            "binary": "770d2d88dc611732f9d2a9103a9e80af4c76f563125f96d76f2975f9fd620676",
+            "lines": [46, 47, 100],
+            "window_ms": 0,
+            "oracle": false,
+            "first_body_ms": 407.214,
+            "import_ms": [49, 47, 45, 48, 45],
+            "startup_ms": [153.11, 145.51, 139.85, 146.34, 142.58],
+            "early_full_ms": [331.379, 338.411, 356.055, 335.897, 348.662],
+            "late_full_ms": [120.194, 105.108, 118.046, 107.028, 117.092],
+            "early_focus_ms": [36.852, 35.455, 36.817, 37.209, 36.696],
+            "focus_request_ms": 37.46,
+            "full_request_ms": 341.34
+          }
+        }
+      ],
+      "ordinary": {
+        "before": {
+          "python": "3.12.10",
+          "sha256": "175fe4490babc2bf03ff66356d55b2040e7beccf6227b680de7c7adb141700dd",
+          "binary": "d8d23848e29f6921a8c5c5cca2126cb92676a91a623252e8080e29b8aab58e59",
+          "theorem_ms": [21.275, 14.139, 21.994, 12.177, 15.689]
+        },
+        "after": {
+          "python": "3.12.10",
+          "sha256": "175fe4490babc2bf03ff66356d55b2040e7beccf6227b680de7c7adb141700dd",
+          "binary": "770d2d88dc611732f9d2a9103a9e80af4c76f563125f96d76f2975f9fd620676",
+          "theorem_ms": [18.066, 20.262, 18.862, 19.728, 17.824]
+        }
+      },
+      "installed_probe_ms": [216, 3.81],
+      "stock_lean": {
+        "original": true,
+        "early": true,
+        "late": true,
+        "invalid": false
+      }
+    },
+    "A2": {
+      "prepare": {
+        "seconds": 119.775,
+        "bytes": 2091344142,
+        "import_ms": 53,
+        "modules": 3757
+      },
+      "runs": [
+        {
+          "before": {
+            "python": "3.12.10",
+            "sha256": "5cad53b12598f61378792a68d207cdda89758929a754f1226d4ce48b0a82178a",
+            "binary": "d8d23848e29f6921a8c5c5cca2126cb92676a91a623252e8080e29b8aab58e59",
+            "lines": [40, 40, 163],
+            "window_ms": 24,
+            "oracle": false,
+            "first_body_ms": 1619.821,
+            "import_ms": [309, 306, 308, 310, 302],
+            "startup_ms": [497.08, 486.6, 469.42, 510.35, 488.22],
+            "early_full_ms": [1183.2, 1174.805, 1252.05, 1193.648, 1268.495],
+            "late_full_ms": [151.806, 71.848, 150.267, 83.666, 150.952],
+            "full_request_ms": 1203.51
+          },
+          "after": {
+            "python": "3.12.10",
+            "sha256": "5cad53b12598f61378792a68d207cdda89758929a754f1226d4ce48b0a82178a",
+            "binary": "770d2d88dc611732f9d2a9103a9e80af4c76f563125f96d76f2975f9fd620676",
+            "lines": [40, 40, 163],
+            "window_ms": 0,
+            "oracle": false,
+            "first_body_ms": 1269.775,
+            "import_ms": [53, 53, 53, 55, 55],
+            "startup_ms": [174.24, 144.01, 145.29, 144.39, 146.43],
+            "early_full_ms": [1146.336, 1165.522, 1255.395, 1157.166, 1241.814],
+            "late_full_ms": [151.721, 77.308, 147.989, 83.921, 152.802],
+            "early_focus_ms": [291.557, 302.453, 306.082, 295.727, 299.099],
+            "focus_request_ms": 283.8,
+            "full_request_ms": 1075.88
+          }
+        },
+        {
+          "after": {
+            "python": "3.12.10",
+            "sha256": "5cad53b12598f61378792a68d207cdda89758929a754f1226d4ce48b0a82178a",
+            "binary": "770d2d88dc611732f9d2a9103a9e80af4c76f563125f96d76f2975f9fd620676",
+            "lines": [40, 40, 163],
+            "window_ms": 0,
+            "oracle": false,
+            "first_body_ms": 1328.747,
+            "import_ms": [56, 58, 57, 54, 56],
+            "startup_ms": [156.68, 154.11, 150.74, 154.56, 149.58],
+            "early_full_ms": [1209.481, 1210.008, 1266.86, 1164.173, 1245.581],
+            "late_full_ms": [155.641, 81.068, 167.591, 78.359, 152.52],
+            "early_focus_ms": [301.306, 307.861, 301.031, 303.488, 301.445],
+            "focus_request_ms": 292.95,
+            "full_request_ms": 1079.99
+          },
+          "before": {
+            "python": "3.12.10",
+            "sha256": "5cad53b12598f61378792a68d207cdda89758929a754f1226d4ce48b0a82178a",
+            "binary": "d8d23848e29f6921a8c5c5cca2126cb92676a91a623252e8080e29b8aab58e59",
+            "lines": [40, 40, 163],
+            "window_ms": 24,
+            "oracle": false,
+            "first_body_ms": 1301.334,
+            "import_ms": [171, 164, 159, 159, 159],
+            "startup_ms": [265.41, 257.2, 250.28, 258.63, 258.66],
+            "early_full_ms": [1166.013, 1191.296, 1276.766, 1180.552, 1260.394],
+            "late_full_ms": [151.634, 72.647, 157.307, 72.221, 165.218],
+            "full_request_ms": 1213.88
+          }
+        }
+      ],
+      "ordinary": {
+        "after": {
+          "python": "3.12.10",
+          "sha256": "5cad53b12598f61378792a68d207cdda89758929a754f1226d4ce48b0a82178a",
+          "binary": "770d2d88dc611732f9d2a9103a9e80af4c76f563125f96d76f2975f9fd620676",
+          "theorem_ms": [45.136, 74.226, 38.403, 38.001, 35.617]
+        },
+        "before": {
+          "python": "3.12.10",
+          "sha256": "5cad53b12598f61378792a68d207cdda89758929a754f1226d4ce48b0a82178a",
+          "binary": "d8d23848e29f6921a8c5c5cca2126cb92676a91a623252e8080e29b8aab58e59",
+          "theorem_ms": [40.198, 32.033, 39.707, 41.128, 41.345]
+        }
+      },
+      "installed_probe_ms": [582.899, 3.472],
+      "stock_lean": {
+        "original": true,
+        "early": true,
+        "late": true,
+        "invalid": false
+      }
+    },
+    "B1": {
+      "prepare": {
+        "seconds": 150.937,
+        "bytes": 2323151206,
+        "import_ms": 108,
+        "modules": 4505
+      },
+      "runs": [
+        {
+          "after": {
+            "python": "3.12.10",
+            "sha256": "4eb548893f8d2115a76a156630832935313b9627b9c58b85b0c090a086971b46",
+            "binary": "770d2d88dc611732f9d2a9103a9e80af4c76f563125f96d76f2975f9fd620676",
+            "lines": [90, 90, 509],
+            "window_ms": 0,
+            "oracle": false,
+            "first_body_ms": 947.734,
+            "import_ms": [63, 64, 63, 60, 64],
+            "startup_ms": [167.19, 160.77, 153.45, 155.61, 157.52],
+            "early_full_ms": [758.482, 759.288, 830.361, 775.334, 829.621],
+            "late_full_ms": [126.981, 54.355, 114.54, 52.856, 115.088],
+            "early_focus_ms": [80.769, 72.245, 73.551, 88.665, 74.799],
+            "focus_request_ms": 72.19,
+            "full_request_ms": 798.41
+          },
+          "before": {
+            "python": "3.12.10",
+            "sha256": "4eb548893f8d2115a76a156630832935313b9627b9c58b85b0c090a086971b46",
+            "binary": "d8d23848e29f6921a8c5c5cca2126cb92676a91a623252e8080e29b8aab58e59",
+            "lines": [90, 90, 509],
+            "window_ms": 24,
+            "oracle": false,
+            "first_body_ms": 1035.26,
+            "import_ms": [188, 188, 189, 186, 192],
+            "startup_ms": [301.63, 288.95, 294.65, 277.03, 286.46],
+            "early_full_ms": [789.861, 778.533, 846.373, 784.171, 857.086],
+            "late_full_ms": [118.977, 55.146, 114.093, 62.594, 117.719],
+            "full_request_ms": 834.55
+          }
+        },
+        {
+          "before": {
+            "python": "3.12.10",
+            "sha256": "4eb548893f8d2115a76a156630832935313b9627b9c58b85b0c090a086971b46",
+            "binary": "d8d23848e29f6921a8c5c5cca2126cb92676a91a623252e8080e29b8aab58e59",
+            "lines": [90, 90, 509],
+            "window_ms": 24,
+            "oracle": false,
+            "first_body_ms": 1971.036,
+            "import_ms": [335, 367, 376, 361, 390],
+            "startup_ms": [553.73, 585.86, 576.38, 549.51, 565.32],
+            "early_full_ms": [1595.816, 1666.402, 1682.633, 1611.99, 1738.455],
+            "late_full_ms": [243.007, 103.151, 230.293, 133.523, 229.33],
+            "full_request_ms": 1607.02
+          },
+          "after": {
+            "python": "3.12.10",
+            "sha256": "4eb548893f8d2115a76a156630832935313b9627b9c58b85b0c090a086971b46",
+            "binary": "770d2d88dc611732f9d2a9103a9e80af4c76f563125f96d76f2975f9fd620676",
+            "lines": [90, 90, 509],
+            "window_ms": 0,
+            "oracle": false,
+            "first_body_ms": 2282.748,
+            "import_ms": [125, 127, 129, 118, 110],
+            "startup_ms": [314.37, 309.95, 322.63, 338.69, 305.86],
+            "early_full_ms": [1747.09, 1833.23, 1840.706, 1678.392, 1681.475],
+            "late_full_ms": [226.812, 114.221, 241.644, 98.938, 208.186],
+            "early_focus_ms": [165.911, 188.35, 173.275, 159.591, 151.017],
+            "focus_request_ms": 206.9,
+            "full_request_ms": 1740.9
+          }
+        }
+      ],
+      "ordinary": {
+        "before": {
+          "python": "3.12.10",
+          "sha256": "4eb548893f8d2115a76a156630832935313b9627b9c58b85b0c090a086971b46",
+          "binary": "d8d23848e29f6921a8c5c5cca2126cb92676a91a623252e8080e29b8aab58e59",
+          "theorem_ms": [44.736, 41.152, 43.808, 40.081, 38.8]
+        },
+        "after": {
+          "python": "3.12.10",
+          "sha256": "4eb548893f8d2115a76a156630832935313b9627b9c58b85b0c090a086971b46",
+          "binary": "770d2d88dc611732f9d2a9103a9e80af4c76f563125f96d76f2975f9fd620676",
+          "theorem_ms": [40.721, 36.984, 37.78, 38.219, 37.854]
+        }
+      },
+      "installed_probe_ms": [76.79, 2.722],
+      "stock_lean": {
+        "original": true,
+        "early": true,
+        "late": true,
+        "invalid": false
+      }
+    },
+    "B2": {
+      "prepare": {
+        "seconds": 168.465,
+        "bytes": 2326707430,
+        "import_ms": 107,
+        "modules": 4509
+      },
+      "runs": [
+        {
+          "before": {
+            "python": "3.12.10",
+            "sha256": "4e6fb471e934108fbed5a62edc41d75d3edb3605a34261148033816e806afe2e",
+            "binary": "d8d23848e29f6921a8c5c5cca2126cb92676a91a623252e8080e29b8aab58e59",
+            "lines": [31, 31, 122],
+            "window_ms": 24,
+            "oracle": false,
+            "first_body_ms": 523.518,
+            "import_ms": [197, 191, 186, 191, 282],
+            "startup_ms": [303.12, 297.3, 278.75, 285.6, 378.18],
+            "early_full_ms": [382.54, 379.045, 397.166, 378.943, 391.876],
+            "late_full_ms": [36.307, 23.687, 34.093, 22.977, 34.218],
+            "full_request_ms": 432.85
+          },
+          "after": {
+            "python": "3.12.10",
+            "sha256": "4e6fb471e934108fbed5a62edc41d75d3edb3605a34261148033816e806afe2e",
+            "binary": "770d2d88dc611732f9d2a9103a9e80af4c76f563125f96d76f2975f9fd620676",
+            "lines": [31, 31, 122],
+            "window_ms": 0,
+            "oracle": false,
+            "first_body_ms": 435.09,
+            "import_ms": [72, 63, 63, 62, 65],
+            "startup_ms": [168.1, 161.03, 158.2, 152.34, 157.66],
+            "early_full_ms": [372.359, 378.981, 391.542, 382.729, 397.15],
+            "late_full_ms": [34.224, 23.248, 35.401, 25.545, 35.284],
+            "early_focus_ms": [54.402, 53.274, 55.641, 53.916, 53.135],
+            "focus_request_ms": 57.76,
+            "full_request_ms": 378.37
+          }
+        },
+        {
+          "after": {
+            "python": "3.12.10",
+            "sha256": "4e6fb471e934108fbed5a62edc41d75d3edb3605a34261148033816e806afe2e",
+            "binary": "770d2d88dc611732f9d2a9103a9e80af4c76f563125f96d76f2975f9fd620676",
+            "lines": [31, 31, 122],
+            "window_ms": 0,
+            "oracle": false,
+            "first_body_ms": 928.09,
+            "import_ms": [112, 121, 117, 115, 113],
+            "startup_ms": [311.53, 300.27, 292.73, 284.08, 324.97],
+            "early_full_ms": [794.625, 776.024, 839.275, 745.166, 862.132],
+            "late_full_ms": [74.384, 48.562, 75.544, 42.719, 74.194],
+            "early_focus_ms": [103.604, 99.019, 106.028, 98.36, 99.645],
+            "focus_request_ms": 111.11,
+            "full_request_ms": 685.42
+          },
+          "before": {
+            "python": "3.12.10",
+            "sha256": "4e6fb471e934108fbed5a62edc41d75d3edb3605a34261148033816e806afe2e",
+            "binary": "d8d23848e29f6921a8c5c5cca2126cb92676a91a623252e8080e29b8aab58e59",
+            "lines": [31, 31, 122],
+            "window_ms": 24,
+            "oracle": false,
+            "first_body_ms": 901.047,
+            "import_ms": [378, 358, 388, 426, 351],
+            "startup_ms": [574.1, 521.47, 566.48, 608.07, 542.43],
+            "early_full_ms": [780.672, 794.178, 802.232, 800.146, 823.588],
+            "late_full_ms": [69.91, 53.711, 83.05, 54.641, 62.615],
+            "full_request_ms": 786.89
+          }
+        }
+      ],
+      "ordinary": {
+        "after": {
+          "python": "3.12.10",
+          "sha256": "4e6fb471e934108fbed5a62edc41d75d3edb3605a34261148033816e806afe2e",
+          "binary": "770d2d88dc611732f9d2a9103a9e80af4c76f563125f96d76f2975f9fd620676",
+          "theorem_ms": [19.049, 17.558, 18.767, 22.054, 15.479]
+        },
+        "before": {
+          "python": "3.12.10",
+          "sha256": "4e6fb471e934108fbed5a62edc41d75d3edb3605a34261148033816e806afe2e",
+          "binary": "d8d23848e29f6921a8c5c5cca2126cb92676a91a623252e8080e29b8aab58e59",
+          "theorem_ms": [21.136, 22.761, 20.739, 20.261, 18.858]
+        }
+      },
+      "installed_probe_ms": [135.989, 3.575],
+      "stock_lean": {
+        "original": true,
+        "early": true,
+        "late": true,
+        "invalid": false
+      }
+    },
+    "B3": {
+      "prepare": {
+        "seconds": 217.685,
+        "bytes": 2325418414,
+        "import_ms": 111,
+        "modules": 4508
+      },
+      "runs": [
+        {
+          "after": {
+            "python": "3.12.10",
+            "sha256": "fff3b67cf2bddf9666dc3f1bec4f026509b6976a571affdd0f0616a482a55659",
+            "binary": "770d2d88dc611732f9d2a9103a9e80af4c76f563125f96d76f2975f9fd620676",
+            "lines": [34, 34, 721],
+            "window_ms": 0,
+            "oracle": false,
+            "first_body_ms": 1514.332,
+            "import_ms": [71, 63, 70, 61, 66],
+            "startup_ms": [172.28, 157.51, 160.75, 154.79, 157.57],
+            "early_full_ms": [1443.714, 1452.831, 1574.668, 1472.162, 1574.942],
+            "late_full_ms": [166.059, 37.112, 162.764, 35.292, 169.214],
+            "early_focus_ms": [25.53, 23.88, 24.216, 22.831, 25.766],
+            "focus_request_ms": 28.65,
+            "full_request_ms": 1448.48
+          },
+          "before": {
+            "python": "3.12.10",
+            "sha256": "fff3b67cf2bddf9666dc3f1bec4f026509b6976a571affdd0f0616a482a55659",
+            "binary": "d8d23848e29f6921a8c5c5cca2126cb92676a91a623252e8080e29b8aab58e59",
+            "lines": [34, 34, 721],
+            "window_ms": 24,
+            "oracle": false,
+            "first_body_ms": 1557.285,
+            "import_ms": [195, 186, 205, 195, 189],
+            "startup_ms": [296.2, 284.23, 300.08, 288.29, 283.18],
+            "early_full_ms": [1445.563, 1495.781, 1663.43, 1547.09, 1667.11],
+            "late_full_ms": [169.568, 37.691, 184.129, 38.603, 198.89],
+            "full_request_ms": 1561.12
+          }
+        },
+        {
+          "before": {
+            "python": "3.12.10",
+            "sha256": "fff3b67cf2bddf9666dc3f1bec4f026509b6976a571affdd0f0616a482a55659",
+            "binary": "d8d23848e29f6921a8c5c5cca2126cb92676a91a623252e8080e29b8aab58e59",
+            "lines": [34, 34, 721],
+            "window_ms": 24,
+            "oracle": false,
+            "first_body_ms": 3086.386,
+            "import_ms": [373, 386, 382, 366, 371],
+            "startup_ms": [555.35, 551.95, 546.94, 546.53, 563.88],
+            "early_full_ms": [3005.733, 3067.239, 3251.848, 2953.935, 3237.573],
+            "late_full_ms": [301.0, 72.504, 335.935, 72.246, 380.505],
+            "full_request_ms": 3005.11
+          },
+          "after": {
+            "python": "3.12.10",
+            "sha256": "fff3b67cf2bddf9666dc3f1bec4f026509b6976a571affdd0f0616a482a55659",
+            "binary": "770d2d88dc611732f9d2a9103a9e80af4c76f563125f96d76f2975f9fd620676",
+            "lines": [34, 34, 721],
+            "window_ms": 0,
+            "oracle": false,
+            "first_body_ms": 3213.946,
+            "import_ms": [116, 113, 116, 116, 118],
+            "startup_ms": [311.47, 294.33, 320.33, 301.83, 310.0],
+            "early_full_ms": [3164.759, 2945.698, 3400.541, 3088.006, 3377.246],
+            "late_full_ms": [309.343, 77.604, 297.483, 64.963, 344.781],
+            "early_focus_ms": [42.88, 33.913, 41.484, 35.576, 50.684],
+            "focus_request_ms": 52.12,
+            "full_request_ms": 2947.21
+          }
+        }
+      ],
+      "ordinary": {
+        "before": {
+          "python": "3.12.10",
+          "sha256": "fff3b67cf2bddf9666dc3f1bec4f026509b6976a571affdd0f0616a482a55659",
+          "binary": "d8d23848e29f6921a8c5c5cca2126cb92676a91a623252e8080e29b8aab58e59",
+          "theorem_ms": [44.586, 48.717, 51.585, 42.347, 76.058]
+        },
+        "after": {
+          "python": "3.12.10",
+          "sha256": "fff3b67cf2bddf9666dc3f1bec4f026509b6976a571affdd0f0616a482a55659",
+          "binary": "770d2d88dc611732f9d2a9103a9e80af4c76f563125f96d76f2975f9fd620676",
+          "theorem_ms": [40.983, 46.862, 44.795, 41.326, 43.173]
+        }
+      },
+      "installed_probe_ms": [40.008, 3.515],
+      "stock_lean": {
+        "original": true,
+        "early": true,
+        "late": true,
+        "invalid": false
+      }
+    }
+  }
+}

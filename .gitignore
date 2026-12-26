@@ -1,0 +1,6 @@
+.lake/
+__pycache__/
+*.py[cod]
+/benchmarks/results.local.json
+.DS_Store
+/LeanSprint-*.zip

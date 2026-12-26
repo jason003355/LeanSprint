@@ -1,0 +1,6 @@
+name = "trade-demo"
+defaultTargets = ["Trade.Trade"]
+
+[[lean_lib]]
+name = "Trade"
+globs = ["Trade.*"]

@@ -1,0 +1,96 @@
+--- a/kernel/expr_eq_fn.cpp
++++ b/kernel/expr_eq_fn.cpp
+@@ -30,0 +31,4 @@
++    // LeanSprint: keep short traversals allocation-free. Full pairs are always compared.
++    using key_type = std::pair<lean_object *, lean_object *>;
++    struct { lean_object * a, * b; } m_small[24];
++    size_t m_used = 0;
+@@ -34 +38,6 @@
+-        if (!is_shared(a) || !is_shared(b))
++        if (!is_shared(a) || !is_shared(b)) return false;
++        key_type key(a.raw(), b.raw());
++        for (size_t i = 0; i < m_used; ++i)
++            if (m_small[i].a == key.first && m_small[i].b == key.second) return true;
++        if (m_used < 24) {
++            m_small[m_used++] = {key.first, key.second};
+@@ -36,7 +45,3 @@
+-        if (!m_cache)
+-            m_cache = new cache();
+-        std::pair<lean_object *, lean_object *> key(a.raw(), b.raw());
+-        if (m_cache->find(key) != m_cache->end())
+-            return true;
+-        m_cache->insert(key);
+-        return false;
++        }
++        if (!m_cache) m_cache = new cache();
++        return !m_cache->insert(key).second;
+--- a/kernel/replace_fn.cpp
++++ b/kernel/replace_fn.cpp
+@@ -10,0 +11 @@
++#include <optional>
+@@ -15,0 +17,2 @@
++// LeanSprint: specialize substitution while retaining the general visitor.
++template<typename F, bool IsSubstitution = false>
+@@ -23 +26,4 @@
+-    std::function<optional<expr>(expr const &, unsigned)> m_f;
++    using key_type = std::pair<lean_object *, unsigned>;
++    std::optional<std::pair<key_type, expr>> m_small[24];
++    size_t m_used = 0;
++    F const & m_f;
+@@ -27,2 +33,7 @@
+-        if (shared)
+-            m_cache.insert(mk_pair(mk_pair(e.raw(), offset), r));
++        if (shared) {
++            key_type k(e.raw(), offset);
++            if (m_used < 24)
++                m_small[m_used++].emplace(k, r);
++            else
++                m_cache.emplace(k, r);
++        }
+@@ -32,0 +44,5 @@
++        // The original substitution callback returns e for this entire subtree.
++        // Never do this for general replace callbacks.
++        if constexpr (IsSubstitution) {
++            if (offset >= get_loose_bvar_range(e)) return e;
++        }
+@@ -35,3 +51,7 @@
+-            auto it = m_cache.find(mk_pair(e.raw(), offset));
+-            if (it != m_cache.end())
+-                return it->second;
++            key_type k(e.raw(), offset);
++            for (size_t i = 0; i < m_used; ++i)
++                if (m_small[i]->first == k) return m_small[i]->second;
++            if (m_used == 24) {
++                auto it = m_cache.find(k);
++                if (it != m_cache.end()) return it->second;
++            }
+@@ -77 +96,0 @@
+-    template<typename F>
+@@ -84,0 +104,5 @@
++}
++
++template<typename F>
++static expr lf_instantiate(expr const & e, F const & f) {
++    return replace_rec_fn<F, true>(f, true)(e);
+--- a/kernel/instantiate.cpp
++++ b/kernel/instantiate.cpp
+@@ -13,0 +14 @@
++// LeanSprint: variable-range tests run in the specialized visitor before memoization.
+@@ -18 +19 @@
+-    return replace(a, [=](expr const & m, unsigned offset) -> optional<expr> {
++    return lf_instantiate(a, [=](expr const & m, unsigned offset) -> optional<expr> {
+@@ -60,3 +61 @@
+-    expr r = replace(a, [=](expr const & m, unsigned offset) -> optional<expr> {
+-            if (offset >= get_loose_bvar_range(m))
+-                return some_expr(m); // expression m does not contain loose bound variables with idx >= offset
++    expr r = lf_instantiate(a, [=](expr const & m, unsigned offset) -> optional<expr> {
+@@ -101,3 +100 @@
+-    return replace(a, [=](expr const & m, unsigned offset) -> optional<expr> {
+-            if (offset >= get_loose_bvar_range(m))
+-                return some_expr(m); // expression m does not contain loose bound variables with idx >= offset
++    return lf_instantiate(a, [=](expr const & m, unsigned offset) -> optional<expr> {
+@@ -125,3 +122 @@
+-    expr r = replace(a, [=](expr const & m, unsigned offset) -> optional<expr> {
+-            if (offset >= get_loose_bvar_range(m))
+-                return some_expr(m); // expression m does not contain loose bound variables with idx >= offset
++    expr r = lf_instantiate(a, [=](expr const & m, unsigned offset) -> optional<expr> {

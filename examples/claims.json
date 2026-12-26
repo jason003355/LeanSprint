@@ -1,0 +1,21 @@
+{
+  "paper": "paper.md",
+  "claims": [
+    {
+      "id": "Lemma 1",
+      "module": "Triangle.Double",
+      "declaration": "Triangle.doubled",
+      "type": "∀ n : Nat, Triangle.total n + Triangle.total n = n * (n + 1)",
+      "depends": []
+    },
+    {
+      "id": "Theorem 2",
+      "module": "Triangle.Main",
+      "declaration": "Triangle.closedForm",
+      "type": "∀ n : Nat, Triangle.total n = n * (n + 1) / 2",
+      "depends": [
+        "Lemma 1"
+      ]
+    }
+  ]
+}

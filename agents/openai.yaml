@@ -1,0 +1,4 @@
+interface:
+  display_name: "LeanSprint"
+  short_description: "Help your AI agent write, compile, and check Lean 4 code faster"
+  default_prompt: "Use $leansprint to write, compile, and check Lean 4 code faster in this project, then verify the saved modules with Lake."

@@ -1,0 +1,89 @@
+{
+  "paper": "paper.md",
+  "claims": [
+    {
+      "id": "Participation",
+      "module": "Trade.Bounds",
+      "declaration": "Trade.feasible",
+      "type": "∀ v c p : Nat, c ≤ p → p ≤ v → c ≤ v",
+      "depends": []
+    },
+    {
+      "id": "Total gains",
+      "module": "Trade.Bounds",
+      "declaration": "Trade.surplus",
+      "type": "∀ v c p : Nat, c ≤ p → p ≤ v → (v - p) + (p - c) = v - c",
+      "depends": [
+        "Participation"
+      ]
+    },
+    {
+      "id": "Buyer",
+      "module": "Trade.Bounds",
+      "declaration": "Trade.buyer",
+      "type": "∀ v p x : Nat, p ≤ v → (x ≤ v - p ↔ p + x ≤ v)",
+      "depends": []
+    },
+    {
+      "id": "Seller",
+      "module": "Trade.Bounds",
+      "declaration": "Trade.seller",
+      "type": "∀ c p y : Nat, c ≤ p → (y ≤ p - c ↔ c + y ≤ p)",
+      "depends": []
+    },
+    {
+      "id": "Buyer monotonicity",
+      "module": "Trade.Prices",
+      "declaration": "Trade.buyerMono",
+      "type": "∀ v p q : Nat, p ≤ q → v - q ≤ v - p",
+      "depends": []
+    },
+    {
+      "id": "Seller monotonicity",
+      "module": "Trade.Prices",
+      "declaration": "Trade.sellerMono",
+      "type": "∀ c p q : Nat, p ≤ q → p - c ≤ q - c",
+      "depends": []
+    },
+    {
+      "id": "Necessity",
+      "module": "Trade.Trade",
+      "declaration": "Trade.necessary",
+      "type": "∀ v c p x y : Nat, c + y ≤ p → p + x ≤ v → c + y + x ≤ v",
+      "depends": [
+        "Buyer",
+        "Seller"
+      ]
+    },
+    {
+      "id": "Construction",
+      "module": "Trade.Trade",
+      "declaration": "Trade.price",
+      "type": "∀ v c x y : Nat, c + y + x ≤ v → ∃ p : Nat, c + y ≤ p ∧ p + x ≤ v",
+      "depends": [
+        "Necessity"
+      ]
+    },
+    {
+      "id": "Characterization",
+      "module": "Trade.Trade",
+      "declaration": "Trade.possible",
+      "type": "∀ v c x y : Nat, (∃ p : Nat, c + y ≤ p ∧ p + x ≤ v) ↔ c + y + x ≤ v",
+      "depends": [
+        "Necessity",
+        "Construction"
+      ]
+    },
+    {
+      "id": "Unique price",
+      "module": "Trade.Trade",
+      "declaration": "Trade.tight",
+      "type": "∀ v c x y p : Nat, c + y + x = v → c + y ≤ p → p + x ≤ v → p = c + y",
+      "depends": [
+        "Necessity",
+        "Buyer monotonicity",
+        "Seller monotonicity"
+      ]
+    }
+  ]
+}
