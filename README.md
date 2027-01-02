@@ -86,7 +86,7 @@ Each row shows the latest recorded run for that task. Times (mm:ss) include proo
 | 40 | [Sparse optimization · Lemma 3.1](https://github.com/facebookresearch/autoformbench/tree/af1aa38fd44e019e566bce0b5a168609a886d8e6/workspaces/sparsity_lemma_3_1) | 05:21 | 07:50 |
 | 41 | [Cherednik algebras · Thm. 3.46](https://github.com/facebookresearch/autoformbench/tree/af1aa38fd44e019e566bce0b5a168609a886d8e6/workspaces/double_hecke_theorem_3_46_serre_homogeneous_finite_module_free) | 15:44 | 17:17 |
 | 42 | [Submodular functions · Prop. 5.2](https://github.com/facebookresearch/autoformbench/tree/af1aa38fd44e019e566bce0b5a168609a886d8e6/workspaces/submodular_proposition_5_2) | 05:40 | 09:41 |
-| 43 | [Lie theory · Thm. 25.17](https://github.com/facebookresearch/autoformbench/tree/af1aa38fd44e019e566bce0b5a168609a886d8e6/workspaces/lie_theorem_25_17) | 29:23 | 22:35 |
+| 43 | [Lie theory · Thm. 25.17](https://github.com/facebookresearch/autoformbench/tree/af1aa38fd44e019e566bce0b5a168609a886d8e6/workspaces/lie_theorem_25_17) | 17:42 | 22:01 |
 | 44 | [Cherednik algebras · Prop. 8.21](https://github.com/facebookresearch/autoformbench/tree/af1aa38fd44e019e566bce0b5a168609a886d8e6/workspaces/double_hecke_proposition_8_21) | 15:12 | 17:43 |
 | 45 | [Submodular functions · Prop. 5.6](https://github.com/facebookresearch/autoformbench/tree/af1aa38fd44e019e566bce0b5a168609a886d8e6/workspaces/submodular_proposition_5_6) | 06:10 | 08:14 |
 | 46 | [Lie theory · Dynkin graph realization](https://github.com/facebookresearch/autoformbench/tree/af1aa38fd44e019e566bce0b5a168609a886d8e6/workspaces/lie_listed_dynkinGraph_is_realized) | Timeout | Timeout |
