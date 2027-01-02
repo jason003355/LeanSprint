@@ -5,6 +5,7 @@ from __future__ import annotations
 import argparse
 import hashlib
 import json
+from contextlib import contextmanager
 from multiprocessing.connection import Client, Listener
 from multiprocessing import AuthenticationError
 import os
@@ -29,18 +30,84 @@ def addresses():
     return addr, root / (stem + ".key")
 
 
+@contextmanager
+def wait_for_stop(conn, op):
+    """Windows keeps a working directory locked until its process exits."""
+    if os.name != "nt" or op != "stop":
+        yield
+        return
+    import ctypes
+    from ctypes import wintypes
+    import _winapi
+    # Pin the connected server while it is still processing this request.
+    # Looking up a PID after the reply would race process exit and PID reuse.
+    query = ctypes.WinDLL("kernel32", use_last_error=True).GetNamedPipeServerProcessId
+    query.argtypes = [wintypes.HANDLE, ctypes.POINTER(wintypes.ULONG)]
+    query.restype = wintypes.BOOL
+    pid = wintypes.ULONG()
+    if not query(conn.fileno(), ctypes.byref(pid)):
+        raise ctypes.WinError(ctypes.get_last_error())
+    handle = _winapi.OpenProcess(_winapi.SYNCHRONIZE, False, pid.value)
+    try:
+        yield
+        if _winapi.WaitForSingleObject(handle, 30000) != _winapi.WAIT_OBJECT_0:
+            raise TimeoutError("The service acknowledged stop but is still shutting down")
+    finally:
+        _winapi.CloseHandle(handle)
+
+
 def call(data):
     addr, path = addresses()
     key = path.read_bytes()
     if len(key) != 32:
         raise OSError("Service starting")
-    with Client(addr, authkey=key) as conn:
+    with Client(addr, authkey=key) as conn, wait_for_stop(conn, data.get("op")):
         conn.send_bytes(json.dumps(data, ensure_ascii=False).encode("utf-8"))
         return json.loads(conn.recv_bytes())
 
 
+def revision():
+    """Short source identity for cross-process compatibility, never a proof receipt."""
+    h = hashlib.sha256()
+    for path in sorted(Path(__file__).resolve().parent.iterdir()):
+        if path.suffix in (".py", ".lean"):
+            h.update(path.name.encode("utf-8") + b"\0" + path.read_bytes())
+    return h.hexdigest()[:20]
+
+
+@contextmanager
+def startup_guard():
+    """Let simultaneous Windows clients wait for the same service to become ready."""
+    if os.name != "nt":
+        yield
+        return
+    import ctypes
+    from ctypes import wintypes
+    api = ctypes.WinDLL("kernel32", use_last_error=True)
+    create = api.CreateMutexW
+    create.restype = wintypes.HANDLE
+    create.argtypes = [wintypes.LPVOID, wintypes.BOOL, wintypes.LPCWSTR]
+    wait = api.WaitForSingleObject
+    wait.argtypes = [wintypes.HANDLE, wintypes.DWORD]
+    wait.restype = wintypes.DWORD
+    api.ReleaseMutex.argtypes = api.CloseHandle.argtypes = [wintypes.HANDLE]
+    lock = create(None, False, "Local\\" + addresses()[1].stem)
+    if not lock:
+        raise ctypes.WinError(ctypes.get_last_error())
+    try:
+        if wait(lock, 180000) not in (0, 0x80):
+            raise TimeoutError("Another project client is still starting the worker")
+        try:
+            yield
+        finally:
+            api.ReleaseMutex(lock)
+    finally:
+        api.CloseHandle(lock)
+
+
 def serve(args):
     from broker import Pool
+    identity = revision()
     addr, path = addresses()
     key = secrets.token_bytes(32)
     # Exclusive session ownership prevents two brokers writing a project's outputs.
@@ -125,7 +192,10 @@ def serve(args):
                         states = {m: ("pending" if not f.done() else f.result()["mode"])
                                   for m, f in warming.items()}
                         conn.send_bytes(json.dumps(dict(ok=True, pid=os.getpid(),
-                            counters=pool.stats(), active=len(active),
+                            counters=pool.stats(), active=len(active), revision=identity,
+                            src=args.src, lib=args.lib, idle=args.idle, lean=args.lean,
+                            parallel=args.parallel, window_ms=args.window_ms,
+                            requested_direct=args.direct,
                             last_prime=states,
                             project=str(Path.cwd()), workers=args.workers, slots=args.slots,
                             direct=pool.direct, runtime="portable" if pool.portable else "indexed",
@@ -158,15 +228,31 @@ def ensure_native(args):
         native.compile_worker(root, target)
 
 
-def start(args):
+def start(args, args_list=None):
+    args_list = sys.argv[2:] if args_list is None else args_list
+    with startup_guard():
+        return _start(args, args_list)
+
+
+def _start(args, args_list):
     addr, path = addresses()
     if path.exists():
         try:
             current = call({"op": "stats"})
-            if ((args.cache and current.get("cache") != str(args.cache)) or
-                    (args.portable and current["runtime"] != "portable")):
-                raise ValueError("A different service is active. Check stats before restarting.")
-            return current
+            if current.get("revision") != revision():
+                raise ValueError("The service uses different LeanSprint sources. Check stats, then stop and restart.")
+            requested = {"cache": str(args.cache) if args.cache else None,
+                         "runtime": "portable" if args.portable else "indexed",
+                         "src": args.src, "lib": args.lib, "requested_direct": args.direct,
+                         "lean": args.lean, "lake_args": args.lake_arg}
+            for flag in ("workers", "threads", "slots", "parallel", "idle", "window_ms"):
+                if any(s.split("=")[0] == "--" + flag.replace("_", "-") for s in args_list):
+                    requested[flag] = getattr(args, flag)
+            differences = [k for k, v in requested.items() if current.get(k) != v]
+            if differences:
+                raise ValueError("Active service differs on " + ", ".join(differences) +
+                                 ". Check stats before restarting.")
+            return dict(current, started=False)
         except (FileNotFoundError, ConnectionRefusedError):
             if time.time() - path.stat().st_mtime < 10:
                 raise OSError("Another process is starting this service. Retry stats.")
@@ -178,12 +264,15 @@ def start(args):
         ensure_native(args)
     flags = {"creationflags": sp.CREATE_NO_WINDOW} if os.name == "nt" else {"start_new_session": True}
     with TemporaryFile() as log:
-        child = sp.Popen([sys.executable, "-B", str(Path(__file__).resolve()), "serve", *sys.argv[2:]],
+        child = sp.Popen([sys.executable, "-B", str(Path(__file__).resolve()), "serve", *args_list],
                          stdin=sp.DEVNULL, stdout=sp.DEVNULL, stderr=log, **flags)
         until = time.monotonic() + 60
         while time.monotonic() < until:
             try:
-                return call({"op": "stats"})
+                info = call({"op": "stats"})
+                if info.get("revision") != revision():
+                    raise ValueError("LeanSprint sources changed while launching the service")
+                return dict(info, started=info["pid"] == child.pid)
             except (OSError, EOFError, AuthenticationError):
                 if child.poll() is not None:
                     log.seek(0)
@@ -192,36 +281,71 @@ def start(args):
     raise RuntimeError("Worker startup failed. Run serve in a terminal for details.")
 
 
+def add_launch(p):
+    p.add_argument("--portable", action="store_true", help="Run the worker with lean --run",
+                   default=os.name != "nt" or platform.machine().lower() not in ("amd64", "x86_64"))
+    p.add_argument("--cache", type=Path, help="Trusted project with matching built dependencies")
+    p.add_argument("--direct", action="store_true", help="Use a prepared LEAN_PATH")
+    p.add_argument("--lean", default="lean", help="Lean executable for direct mode")
+    p.add_argument("--lake-arg", action="append", default=[])
+    p.add_argument("--src", default=".")
+    p.add_argument("--lib", default=".lake/build/lib/lean")
+    p.add_argument("--threads", type=int, default=4)
+    p.add_argument("--slots", type=int, default=8)
+    p.add_argument("--workers", type=int, default=2)
+    p.add_argument("--parallel", type=int, default=3)
+    p.add_argument("--window-ms", type=int, default=0)
+    p.add_argument("--idle", type=int, default=1200, help="Idle seconds before shutdown (0 disables)")
+
+
+def validate_launch(cli, args):
+    if args.cache is not None:
+        if args.direct or args.lean != "lean" or args.lib != ".lake/build/lib/lean":
+            cli.error("--cache determines the compiled library and Lean search path")
+        args.cache = args.cache.resolve()
+    if min(args.slots, args.workers, args.threads, args.parallel) < 1 or min(args.idle, args.window_ms) < 0:
+        cli.error("Counts must be positive and delays nonnegative.")
+
+
+def acquire(options):
+    cli = argparse.ArgumentParser()
+    add_launch(cli)
+    args = cli.parse_args(options)
+    validate_launch(cli, args)
+    return start(args, options)
+
+
 def main():
     cli = argparse.ArgumentParser(description=__doc__)
     sub = cli.add_subparsers(dest="op", required=True)
     for op in ("start", "serve"):
         p = sub.add_parser(op)
-        p.add_argument("--portable", action="store_true", help="Run the worker with lean --run",
-                       default=os.name != "nt" or platform.machine().lower() not in ("amd64", "x86_64"))
-        p.add_argument("--cache", type=Path, help="Trusted project with matching built dependencies")
-        p.add_argument("--direct", action="store_true", help="Use a prepared LEAN_PATH")
-        p.add_argument("--lean", default="lean", help="Lean executable for direct mode")
-        p.add_argument("--lake-arg", action="append", default=[])
-        p.add_argument("--src", default=".")
-        p.add_argument("--lib", default=".lake/build/lib/lean")
-        p.add_argument("--threads", type=int, default=4)
-        p.add_argument("--slots", type=int, default=8)
-        p.add_argument("--workers", type=int, default=2)
-        p.add_argument("--parallel", type=int, default=3)
-        p.add_argument("--window-ms", type=int, default=0)
-        p.add_argument("--idle", type=int, default=1200, help="Idle seconds before shutdown (0 disables)")
+        add_launch(p)
+    p = sub.add_parser("find", help="Resolve names or find nearby imported declarations")
+    p.add_argument("queries", nargs="+", help="1–32 plain Lean names or their projections")
+    p.add_argument("--import", action="append", dest="imports",
+                   help="compiled module, repeat to combine imports (default Mathlib)")
+    p.add_argument("--limit", type=int, choices=range(1, 6), default=3)
     for op in ("check", "build", "probe", "focus", "repair", "solve", "iterate", "combine"):
         p = sub.add_parser(op)
         p.add_argument("modules", nargs="+")
         p.add_argument("--axiom", action="append", default=[], dest="axioms")
         p.add_argument("--json", action="store_true")
+        if op == "probe":
+            p.add_argument("--track", help="Record trials under this stable proof name in .lake")
+            p.add_argument("--pivot", action="store_true", help="Try a different batch when blocked")
+            p.add_argument("--approach", help="Argument attempted, with --track")
+            p.add_argument("--need", help="Suspected missing premise or helper, with --track")
         if op in ("probe", "repair"):
             p.add_argument("--line", type=int, required=True)
             p.add_argument("--column", type=int)
             p.add_argument("--tactic", action="append", required=True, dest="tactics")
         if op in ("focus", "repair"):
             p.add_argument("--through", type=int, required=True, help="Last original line, inclusive")
+        if op == "focus":
+            p.add_argument("--profile-from", type=int, metavar="LINE",
+                           help="Profile the declaration beginning on this original line")
+            p.add_argument("--budget", type=int, help="Temporary heartbeat limit for --profile-from (default 5000)")
         if op == "iterate":
             p.add_argument("--replay", action="store_true",
                            help="Replay the entire suffix. --axiom alone replays requested dependencies.")
@@ -307,7 +431,7 @@ def main():
             try:
                 msg = json.loads(line)
                 if not isinstance(msg, dict) or msg.get("op") not in (
-                        "check", "focus", "probe", "repair", "solve", "iterate", "combine", "batch", "build", "stats"):
+                        "check", "find", "focus", "probe", "repair", "solve", "iterate", "combine", "batch", "build", "stats"):
                     raise ValueError("Expected a proof, batch, build or stats request")
                 response = call(msg)
             except (OSError, EOFError, ValueError, AuthenticationError) as e:
@@ -315,12 +439,7 @@ def main():
             print(json.dumps(response, ensure_ascii=False), flush=True)
         return 0
     if args.op in ("start", "serve"):
-        if args.cache is not None:
-            if args.direct or args.lean != "lean" or args.lib != ".lake/build/lib/lean":
-                cli.error("--cache determines the compiled library and Lean search path")
-            args.cache = args.cache.resolve()
-        if min(args.slots, args.workers, args.threads, args.parallel) < 1 or min(args.idle, args.window_ms) < 0:
-            cli.error("Counts must be positive and delays nonnegative.")
+        validate_launch(cli, args)
     if args.op == "serve":
         serve(args)
         return 0
@@ -328,18 +447,32 @@ def main():
         result = start(args)
     else:
         msg = {"op": args.op}
+        if args.op == "find":
+            msg.update(queries=args.queries, imports=args.imports or ["Mathlib"], limit=args.limit)
         if args.op == "batch":
             msg["requests"] = json.load(sys.stdin.buffer)
         if args.op in ("prime", "prepare"):
             msg["modules"] = args.modules
         if args.op == "prepare":
             msg["proofs"] = args.proofs
+        if args.op == "probe" and (args.track or args.pivot or args.approach is not None or args.need is not None):
+            if not args.track:
+                cli.error("--pivot, --approach and --need require --track TARGET")
+            msg.update(track=args.track, pivot=args.pivot)
+            for field in ("approach", "need"):
+                if getattr(args, field) is not None:
+                    msg[field] = getattr(args, field)
         if args.op in ("probe", "repair"):
             msg.update(line=args.line, tactics=args.tactics)
             if args.column is not None:
                 msg["column"] = args.column
         if args.op in ("focus", "repair"):
             msg["through"] = args.through
+        if args.op == "focus":
+            if args.profile_from is not None:
+                msg["profile_from"] = args.profile_from
+            if args.budget is not None:
+                msg["budget"] = args.budget
         if args.op == "iterate":
             msg["replay"] = args.replay
         if args.op == "combine":

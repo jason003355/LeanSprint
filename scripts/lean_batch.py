@@ -87,7 +87,22 @@ def build(lake, modules):
     return sp.run([*lake, "--wfail", "build", *targets]).returncode
 
 
+def show_impact(costs):
+    if costs["mathlib_entries"]:
+        print(f"Full Mathlib reaches {costs['mathlib_consumers']}/{costs['local_modules']} "
+              "local modules via", ", ".join(costs["mathlib_entries"]))
+
+
 def main():
+    if sys.argv[1:2] == ["codex-https"]:
+        import codex_https
+        return codex_https.main(sys.argv[2:])
+    if sys.argv[1:2] == ["context"]:
+        import source_context
+        return source_context.main(sys.argv[2:])
+    if sys.argv[1:2] == ["history"]:
+        import coach
+        return coach.main(sys.argv[2:])
     if sys.argv[1:2] == ["compose"]:
         import compose
         return compose.main(sys.argv[2:])
@@ -100,6 +115,9 @@ def main():
     if sys.argv[1:2] == ["finish"]:
         import prebuild
         return prebuild.main(sys.argv[2:], finish=True)
+    if sys.argv[1:2] == ["migrate"]:
+        import migrate
+        return migrate.main(sys.argv[2:])
     if sys.argv[1:2] == ["recover"]:
         import recover
         return recover.main(sys.argv[2:])
@@ -121,22 +139,29 @@ def main():
     if sys.argv[1:2] == ["sweep"]:
         import sweep
         return sweep.main(sys.argv[2:])
+    if sys.argv[1:2] in (["mcp"], ["doctor"]):
+        import gateway
+        return gateway.main(sys.argv[2:], diagnose=sys.argv[1] == "doctor")
+    if sys.argv[1:2] == ["outline"]:
+        import outline
+        return outline.main(sys.argv[2:])
     if sys.argv[1:2] == ["draft"]:
         import draft
         return draft.main(sys.argv[2:])
     if sys.argv[1:2] == ["lean"]:
         from lean_fast import compile_file
         return compile_file(sys.argv[2:])
-    service = ("start", "serve", "stats", "stop", "prime", "prepare", "connect", "batch",
+    service = ("start", "serve", "stats", "stop", "prime", "prepare", "connect", "batch", "find",
                "probe", "focus", "repair", "solve", "iterate", "combine", "build", "compile", "tactics",
                "pack", "compile-imports")
     if len(sys.argv) > 1 and sys.argv[1] in service:
         import engine
         return engine.main()
     p = argparse.ArgumentParser(description=__doc__, epilog=(
-        "Private Lean CLI: lean [--cache DIR | --direct] ARGS. Index paper: paper SOURCE --out INDEX. "
-        "Claim map: draft FILE. Generate modules: compose --plan FILE --out DIR. "
+        "Windows self-test: doctor. MCP stdio: mcp. Private Lean CLI: lean [--cache DIR | --direct] ARGS. Index paper: paper SOURCE --out INDEX. "
+        "Windows: codex-https EXE ARGS. Proof excerpts: context MODULE... [--from OLD]. Paper steps: outline SOURCE. Claim map: draft FILE. Generate modules: compose --plan FILE --out DIR. "
         "Review many drafts: sweep TREE --out NEW_FOLDER. "
+        "Migrate: migrate ROOT --from OLD --cache DIR --out NEW_FOLDER. "
         "Solve a draft checkout: port ROOT --cache DIR --out NEW_FOLDER. Open goals: brief RESULTS. "
         "Test selected edits on a live port: trial RESULTS --edits CHANGES --out NEW_FOLDER. "
         "Share pending modules: work RESULTS --worker NAME. "
@@ -154,17 +179,39 @@ def main():
     p.add_argument("--lake-arg", action="append", default=[], help="one Lake argument, use = for flags")
     p.add_argument("--axiom", action="append", type=name, default=[], metavar="Full.Name")
     p.add_argument("--stdin", action="store_true", help="check an in-memory edit with the running service")
-    p.add_argument("--json", action="store_true", help="return the service check as JSON")
+    p.add_argument("--suggest", action="store_true",
+                   help="look up unknown or deprecated names, or report full Mathlib imports after success")
+    p.add_argument("--inputs", nargs="+", action="extend", type=name, metavar="DECL",
+                   help="inspect premise paths, quantified conditions and structure fields")
+    p.add_argument("--json", action="store_true", help="return a plan or service check as JSON")
+    p.add_argument("--trim", action="store_true",
+                   help="plan only: preflight focused Mathlib imports for the full source closure")
     args = p.parse_args()
     lake = ["lake", *args.lake_arg]
     cmd = ["lean"] if args.direct else [*lake, "env", "lean"]
-    if (args.stdin or args.json) and args.mode != "check":
-        p.error("--stdin and --json apply to check only")
+    if (args.stdin or args.suggest or args.inputs) and args.mode != "check":
+        p.error("--stdin, --suggest and --inputs require check")
+    if args.json and args.mode not in ("check", "plan"):
+        p.error("--json requires check or plan")
+    if args.trim:
+        if args.mode != "plan" or args.use_built or args.axiom:
+            p.error("Use plan --trim on saved sources without --use-built or --axiom")
+        if not addresses()[1].exists():
+            p.error("Run lean_batch.py start before using plan --trim")
+        from trim import proposal
+        batch = Batch(args.src, args.lib, args.modules, all_sources=True)
+        _, summary = proposal(batch)
+        print(json.dumps(summary, ensure_ascii=False))
+        return 0
     if args.mode in ("check", "loop") and addresses()[1].exists():
         if (args.src != Path(".") or args.lib != Path(".lake/build/lib/lean") or
                 args.use_built or args.direct or args.lake_arg):
             p.error("Use the running service's configuration or stop it before a standalone check")
         msg = dict(op="check", modules=args.modules, axioms=args.axiom)
+        if args.suggest:
+            msg["suggest"] = True
+        if args.inputs:
+            msg["inputs"] = args.inputs
         if args.stdin:
             msg["text"] = sys.stdin.buffer.read().decode("utf-8-sig").replace("\r\n", "\n")
         while True:
@@ -174,6 +221,23 @@ def main():
             else:
                 if r["output"]:
                     print(r["output"].rstrip())
+                if r.get("lookup_error"):
+                    print("Name lookup failed:", r["lookup_error"])
+                if "import_impact" in r:
+                    show_impact(r["import_impact"])
+                if "inputs" in r:
+                    print("Inputs by declaration count. Inspect premise paths and proof fields.")
+                    for group in r["inputs"]:
+                        print(f"{group['count']}  {group['name']} ({group['kind']})")
+                        for use in group["uses"]:
+                            suffix = " (implicit)" if use["implicit"] else ""
+                            print(f"  {use['declaration']}  {use['path']}{suffix}  {use['role']}  {use['type']}")
+                for row in r.get("suggestions", []):
+                    for hit in row["matches"]:
+                        status = " [deprecated]" if hit.get("deprecated") else ""
+                        print(f"{row['query']} → {hit['name']}{status} ({hit['module']})\n  {hit['type']}")
+                        if new := hit.get("replacement"):
+                            print(f"  → {new['name']} ({new['module']})\n  {new['type']}")
                 print("Preflight", "passed" if r["ok"] else "failed",
                       r["mode"], f"in {r['seconds']:.3f}s", flush=True)
             if args.mode != "loop":
@@ -182,8 +246,8 @@ def main():
             line = sys.stdin.readline()
             if not line or line.strip().lower() in ("q", "quit"):
                 return int(not r["ok"])
-    if args.stdin or args.json:
-        p.error("Run lean_batch.py start before using --stdin or --json")
+    if args.mode == "check" and (args.stdin or args.json or args.suggest or args.inputs):
+        p.error("Run lean_batch.py start before using --stdin, --json, --suggest or --inputs")
     if args.mode == "verify":
         code = build(lake, args.modules)
         if code or not args.axiom:
@@ -200,9 +264,16 @@ def main():
         while True:
             start = time.perf_counter()
             batch = Batch(args.src, args.lib, args.modules, args.use_built)
+            if args.mode == "plan" and args.json:
+                print(json.dumps(dict(order=batch.order, imports=[f.render(d) for d, f in batch.frontier],
+                                      **batch.impact()), ensure_ascii=False))
+                return 0
             print("Preflight order:", " -> ".join(batch.order), flush=True)
             if args.mode == "plan":
                 print("Imports:", " ".join(n for n, _ in batch.frontier) or "(implicit only)")
+                costs = batch.impact()
+                print("Longest local chain:", " -> ".join(costs["longest_chain"]))
+                show_impact(costs)
                 return 0
             source, mapping = batch.render(args.axiom)
             result = worker.check(batch, source) if args.mode == "loop" else once(cmd, source)

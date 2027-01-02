@@ -140,7 +140,7 @@ def run(targets, cache, reports=(), jobs=1, *, out=None, replay=False, trim=None
     if jobs < 1:
         raise ValueError("Use a positive job count")
     if follow is not None:
-        if out is None or reports or replay or trim:
+        if out is None or reports or replay or trim is not None:
             raise ValueError("Use finish --follow with one live scan and the ordinary upstream compiler")
         if idle is not None and idle < 1:
             raise ValueError("Use a positive idle timeout")
@@ -154,7 +154,7 @@ def run(targets, cache, reports=(), jobs=1, *, out=None, replay=False, trim=None
     if out is not None:
         out = out.resolve()
         port.validate_options(project, targets, cache, out, None, None, jobs, 8000)
-    elif replay or trim:
+    elif replay or trim is not None:
         raise ValueError("Use finish to request kernel replay or trim imports")
     cache = cache.resolve()
     lean, dirs = paths(project, cache)
@@ -193,9 +193,9 @@ def run(targets, cache, reports=(), jobs=1, *, out=None, replay=False, trim=None
             work = Path(tmp) / "project"
             port.assemble(project, work, dict(inputs=inputs), staged)
             unchanged()
-            if trim:
+            if trim is not None:
                 from trim import narrow
-                reduced = narrow(work, trim, ready)
+                reduced = narrow(work, trim, ready, roots=targets)
             compiler = (graph.private_driver(lean, dirs, cache), cache) if replay else None
             audit = port.verify(work, Path(tmp) / "strict", lean, dirs, targets, jobs, replay=compiler, follow=live)
             unchanged()
@@ -204,7 +204,7 @@ def run(targets, cache, reports=(), jobs=1, *, out=None, replay=False, trim=None
         return dict(ok=audit["ok"], scope=audit["scope"], modules=len(order), proposed=len(staged) + proposals_waiting,
                     audit=audit, seconds=round(time.perf_counter()-start, 3),
                     **({"prebuilt": live.prebuilt} if live else {}),
-                    **({"trim": reduced} if trim else {}))
+                    **({"trim": reduced} if trim is not None else {}))
 
     roots = sorted(m for m in ready if ready.isdisjoint(children[m]))
     compiled, reused = warm(roots, imports, staged, project, lean, dirs, jobs) if roots else (0, 0)
@@ -226,8 +226,8 @@ def main(argv, *, finish=False):
                          help="Compile finished branches as live draft reports and submissions arrive")
         cli.add_argument("--idle", type=int, help="Seconds to wait for another completed module (default 1800)")
         cli.add_argument("--replay", action="store_true", help="Request kernel replay of a strict private build")
-        cli.add_argument("--trim", nargs="+", metavar="MODULE",
-                         help="Narrow a full Mathlib import in selected legacy files using a live service")
+        cli.add_argument("--trim", nargs="*", metavar="MODULE",
+                         help="Use a live service to narrow full Mathlib imports in all or selected legacy files")
     data = run(**vars(cli.parse_args(argv)))
     print(json.dumps(data))
     return int(not data["ok"])

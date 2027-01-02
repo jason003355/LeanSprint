@@ -9,11 +9,13 @@ import subprocess as sp
 import sys
 import tempfile
 import unittest
+from unittest.mock import patch
 
 ROOT = Path(__file__).resolve().parents[1]
 SCRIPTS = ROOT / "scripts"
 sys.path.insert(0, str(SCRIPTS))
 from lean_batch import Batch, Worker, header, name, report
+from batch import anonymous_sections, profile_report
 from audit import load_claims
 
 
@@ -50,15 +52,61 @@ class Project(unittest.TestCase):
         with self.assertRaisesRegex(ValueError, "Unknown prerequisite"):
             load_claims(self.map)
 
+    def test_preflight_selects_only_named_claims(self):
+        import audit
+        rows = load_claims(self.map)
+        reply = dict(ok=True, scope="claim_preflight", output="")
+        with patch.object(sys, "argv", ["audit.py", str(self.map), "--preflight", "Theorem 2"]), \
+                patch("engine.call", return_value=reply) as send, patch("builtins.print"):
+            self.assertEqual(audit.main(), 0)
+            send.assert_called_once_with(dict(op="claims", modules=["Triangle.Main"], claims=rows[1:]))
+        for ids in [("Unknown",), ("Lemma 1", "Lemma 1")]:
+            output = self.invoke("audit.py", "claims.json", "--preflight", *ids, ok=False)
+            self.assertIn("distinct claim IDs", output)
+
     def test_header(self):
         self.assertEqual(header("/- comment /- deep -/ -/\nmodule\npublic import A.B -- header\n", "T"),
                          (True, [("A.B", True)], 3))
         for source in ["import A B", "prelude", "meta import C", "public import C"]:
             with self.assertRaises(ValueError):
                 header(source, "T")
-        for invalid in ["../Other", "-h", "", "A..B"]:
+        self.assertEqual(name("Demo.exists_pow_lt_of_lt_one₀"), "Demo.exists_pow_lt_of_lt_one₀")
+        for invalid in ["../Other", "-h", "", "A..B", "₀initial"]:
             with self.assertRaises(ValueError):
                 name(invalid)
+
+    def test_anonymous_sections_and_partial_source(self):
+        body = "/- /- section -/\nsection\n-/\nnoncomputable section -- comment\n"
+        body += 'def s := "line\nsection\nend\nend"\n'
+        body += "namespace X\nsection Y\nsection\nend\nend Y\nend X\nmutual\nend\n"
+        self.assertEqual(anonymous_sections(body), 1)
+        self.assertEqual(anonymous_sections(body + "end\n"), 0)
+        self.assertEqual(anonymous_sections(body + "mutual\n"), 0)
+        self.assertEqual(anonymous_sections("public noncomputable section\nsection\n"), 2)
+        source = self.home / "A.lean"
+        source.write_text("noncomputable section\nexample : True := by\n  trivial\n")
+        draft = Batch(self.home, self.lib, ["A"])
+        self.assertTrue(draft.render([])[0].endswith("end\nend\n"))
+        part, mapping = draft.render([], through=2)
+        self.assertTrue(part.endswith(":= by\n"))
+        self.assertEqual(mapping[len(part.splitlines())], (source, 2))
+
+    def test_profile_report_keeps_errors_and_finds_unique_source_steps(self):
+        body = "import Init\nexample : True := by\n  have h := choose x\n  exact h"
+        out = ("A.lean:2:0: error: timeout at whnf\n\n"
+               "[Elab.async] [4900000.000000] 💥️ proof\n"
+               "  [Elab.step] [4700000.000000] 💥️ have h :=\n       choose x\n"
+               "    [Elab.app.args] [4625000.000000] 💥️ elabAppArgs (2 args) `@T.choose`\n"
+               "      [Meta.isDefEq] [3200000.000000] details\n"
+               "A.lean:4:2: error: type mismatch\n  extra detail\n")
+        notes, summary = profile_report(out, body, 2, 4, 5000)
+        self.assertIn("A.lean:2:0: error", notes)
+        self.assertIn("A.lean:4:2: error: type mismatch\n  extra detail", notes)
+        self.assertNotIn("Meta.isDefEq", notes)
+        self.assertEqual(summary["steps"], [dict(line=3, text="have h := choose x", heartbeats=4700)])
+        self.assertEqual(summary["applications"], [dict(name="T.choose", heartbeats=4625)])
+        _, ambiguous = profile_report(out, body+"\n  have h := choose y", 2, 5, 5000)
+        self.assertEqual(ambiguous["steps"], [])
 
     def test_diamond_and_invalidation(self):
         self.lib.mkdir(parents=True)
@@ -79,6 +127,22 @@ class Project(unittest.TestCase):
         (self.home / "A.lean").write_text("import D", encoding="utf-8")
         with self.assertRaisesRegex(ValueError, "cycle"):
             Batch(self.home, self.lib, ["D"])
+
+    def test_plan_includes_transitive_cost_of_compiled_imports(self):
+        self.lib.mkdir(parents=True)
+        for n, body in {"A": "import Mathlib", "B": "import A", "C": "import A",
+                        "D": "import B\nimport C", "E": "import Mathlib.Data.Set.Basic"}.items():
+            path = self.home / f"{n}.lean"
+            path.write_text(body, encoding="utf-8")
+            os.utime(path, (1700000000, 1700000000))
+            (self.lib / f"{n}.olean").touch()
+        plan = json.loads(self.invoke("lean_batch.py", "plan", "D", "E", "--json"))
+        self.assertEqual(plan["order"], ["D", "E"])
+        self.assertEqual(plan["longest_chain"], ["A", "B", "D"])
+        self.assertEqual(plan["local_modules"], 5)
+        self.assertEqual(plan["mathlib_entries"], ["A"])
+        self.assertEqual(plan["mathlib_consumers"], 4)
+        self.assertIn("4/5", self.invoke("lean_batch.py", "plan", "D", "E"))
 
     def test_missing_report(self):
         with self.assertRaisesRegex(ValueError, "No exact axiom report"):

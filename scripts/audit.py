@@ -69,7 +69,129 @@ def load_claims(path):
     return ordered
 
 
-def audit(rows, lake, jobs=2):
+def claim_tests(rows, definitions=None):
+    """Use the same explicit expected types in the live draft and the official import."""
+    lines, declared, mapping = ["set_option autoImplicit false"], [], {}
+    for key, term in (definitions or {}).items():
+        decl = name(key)
+        declared.append(decl)
+        lines.append(f'example : (@{decl}) = ({line(term, "definition")}) := rfl')
+        mapping[len(lines)] = (decl, 1)
+        lines.append(f"#print axioms {decl}")
+    for row in rows:
+        decl = name(row["declaration"])
+        declared.append(decl)
+        lines.append(f'example : {line(row["type"], "type")} := @{decl}')
+        mapping[len(lines)] = (line(row["id"], "id"), 1)
+        lines.append(f"#print axioms {decl}")
+    if not declared:
+        raise ValueError("Select at least one claim")
+    return "\n".join(lines) + "\n", declared, mapping
+
+
+def requirements(rows, definitions=None, *, send=None):
+    """Check fixed interfaces, separately from planning hints and final export."""
+    if send is None:
+        from engine import call as send
+    if definitions is None:
+        definitions = {}
+    if not isinstance(definitions, dict):
+        raise ValueError("Expected a JSON object mapping definition names to independent Lean terms")
+    definitions = {name(k): line(v, "definition") for k, v in definitions.items()}
+    modules = list(dict.fromkeys(r["module"] for r in rows))
+    if not modules:
+        raise ValueError("Select at least one recorded claim")
+    snapshot = None
+
+    def ask(op, **payload):
+        nonlocal snapshot
+        result = send(dict(op=op, modules=modules, requirements=True, **payload))
+        token = result.get("source_id")
+        if not token or result.get("mode") == "stale":
+            raise ValueError("Could not pin the project source. " + result.get("output", "")[:800])
+        if snapshot is not None and snapshot != token:
+            raise ValueError("The project changed during the inspection. Retry on one revision.")
+        snapshot = token
+        return result
+
+    # One batch in the usual case. Split only failed groups to isolate the
+    # offending statements. Unused edges in the paper's plan are advisory.
+    states = {}
+    def assess(items):
+        claims = [v for key, v in items if key[0] == "claim"]
+        defs = {key[1]: v for key, v in items if key[0] == "definition"}
+        r = ask("claims", claims=claims, definitions=defs)
+        if r["ok"] and r.get("scope") == "claim_preflight":
+            for key, _ in items:
+                states[key] = dict(matched=True)
+        elif len(items) == 1:
+            states[items[0][0]] = dict(matched=False, diagnostic=r.get("output", "")[:2400])
+        else:
+            n = len(items) // 2
+            assess(items[:n])
+            assess(items[n:])
+
+    assess([(("definition", k), v) for k, v in definitions.items()] +
+           [(("claim", row["id"]), row) for row in rows])
+    expected = {row["declaration"]: row["id"] for row in rows}
+    scan = ask("check", inputs=list(expected))
+    groups, missing = [], []
+    if scan["ok"] and "inputs" in scan:
+        groups = scan["inputs"]
+    else:
+        # A missing declaration should not hide the remaining signatures.
+        # Do not run one check per theorem when the module itself is broken.
+        base = ask("check")
+        if not base["ok"]:
+            return dict(scope="requirements_preflight", ok=False, source_id=snapshot,
+                        project_error=base.get("output", "")[:2400], matched=0, total=len(rows))
+        for decl in expected:
+            one = ask("check", inputs=[decl])
+            if one["ok"] and "inputs" in one:
+                groups.extend(one["inputs"])
+            else:
+                missing.append(decl)
+    inputs = {k: [] for k in expected}
+    for group in groups:
+        for use in group["uses"]:
+            inputs[use["declaration"]].append(dict(name=group["name"], kind=group["kind"], **use))
+    downstream = {row["id"]: set() for row in rows}
+    for row in reversed(rows):
+        for dep in row["depends"]:
+            downstream[dep].add(row["id"])
+            downstream[dep].update(downstream[row["id"]])
+    report_rows = []
+    for row in rows:
+        key, decl = row["id"], row["declaration"]
+        state = states["claim", key]
+        item = dict(id=key, declaration=decl, expected_type=row["type"], **state,
+                    inputs=inputs[decl], input_scan=decl not in missing)
+        if not state["matched"]:
+            item["planned_users"] = sorted(downstream[key])
+            item["unmatched_planned_users"] = sorted(k for k in downstream[key]
+                                                    if not states["claim", k]["matched"])
+        report_rows.append(item)
+    checks = {k: states["definition", k] for k in definitions}
+    count = sum(r["matched"] for r in report_rows)
+    return dict(scope="requirements_preflight", source_id=snapshot,
+                ok=not missing and count == len(rows) and all(v["matched"] for v in checks.values()),
+                matched=count, total=len(rows), definitions=checks, claims=report_rows,
+                note="Inputs describe existing binders. Review them against the source. "
+                     "Plan edges do not establish proof dependencies. Audit the exported modules separately.")
+
+
+def preflight(rows, definitions=None):
+    from engine import call
+    result = call(dict(op="claims", modules=list(dict.fromkeys(r["module"] for r in rows)),
+                       claims=rows, **({"definitions": definitions} if definitions else {})))
+    print(result["output"].rstrip())
+    if not result["ok"] or result.get("scope") != "claim_preflight":
+        return 1
+    print(f"Draft preflight matched {len(rows)} recorded types. Audit the exported modules separately.")
+    return 0
+
+
+def audit(rows, lake, jobs=2, *, definitions=None):
     modules = list(dict.fromkeys(r["module"] for r in rows))
     result = build(lake, modules)
     if result:
@@ -77,10 +199,10 @@ def audit(rows, lake, jobs=2):
     # Ask Lake for the official environment once. The child sees the exact rows
     # we built, even if the map is edited while the build is running.
     return sp.run([*lake, "env", sys.executable, "-B", str(Path(__file__).resolve()), "_imports"],
-                  encoding="utf-8", input=json.dumps([rows, jobs])).returncode
+                  encoding="utf-8", input=json.dumps([rows, jobs, definitions])).returncode
 
 
-def audit_cached(rows, cache, jobs, *, targets=None, replay=False):
+def audit_cached(rows, cache, jobs, *, targets=None, replay=False, definitions=None):
     """Use a separately keyed official build, or replay the private build with upstream Lean."""
     import graph
     from from_cache import paths, active
@@ -110,7 +232,7 @@ def audit_cached(rows, cache, jobs, *, targets=None, replay=False):
                   in manifest["outputs"]}
         folder = dirs[1].parent / "audits" / dirs[1].name
         evidence = {}
-        status = check_imports(rows, jobs, exe, env, modern, announce=False,
+        status = check_imports(rows, jobs, exe, env, modern, announce=False, definitions=definitions,
                                records=(folder, manifest["units"], evidence))
     if initial != marker.read_bytes() or not active(project, dirs[1]):
         raise ValueError("Inputs or compiled modules changed during the audit")
@@ -124,7 +246,8 @@ def audit_cached(rows, cache, jobs, *, targets=None, replay=False):
                 pending.write_text(json.dumps(data), "utf-8")
                 pending.replace(folder / key)
         if not status:
-            print(f"Reused {len(modules)-len(evidence)} official import checks.")
+            count = len(modules) + int(bool(definitions))
+            print(f"Reused {count-len(evidence)} official import checks.")
             passed(len(rows), len(modules))
     return status
 
@@ -241,7 +364,7 @@ def module_imports(groups, exe, env):
     return {m for m, p in zip(groups, paths, strict=True) if p.with_suffix(".olean.private").is_file()}
 
 
-def check_imports(rows, jobs, exe="lean", env=None, modern=None, *, announce=True, records=None):
+def check_imports(rows, jobs, exe="lean", env=None, modern=None, *, announce=True, records=None, definitions=None):
     # Importing multiple modules in one environment can hide a missing export.
     groups = {}
     for row in rows:
@@ -249,23 +372,30 @@ def check_imports(rows, jobs, exe="lean", env=None, modern=None, *, announce=Tru
     if modern is None:
         modern = module_imports(groups, exe, env)
 
+    units_to_check = list(groups)
+    if definitions:
+        # A module may export a definition without exposing its body. Inspect
+        # the compiled implementation in a normal import environment. The
+        # public visibility of every theorem is still checked in isolation.
+        units_to_check.append(None)
+
     def check(module):
-        source = (["module", f"public import {module}"] if module in modern else [f"import {module}"])
-        declared, mapping = [], {}
-        for row in groups[module]:
-            decl = row["declaration"]
-            declared.append(decl)
-            source.append(f'example : {row["type"]} := @{decl}')
-            mapping[len(source)] = (row["id"], 1)
-            source.append(f"#print axioms {decl}")
-        text = "\n".join(source) + "\n"
+        if module is None:
+            head = "".join(f"import {name(m)}\n" for m in groups)
+            body, declared, locations = claim_tests([], definitions)
+        else:
+            head = f"module\npublic import {module}\n" if module in modern else f"import {module}\n"
+            body, declared, locations = claim_tests(groups[module])
+        mapping = {head.count("\n") + i: pos for i, pos in locations.items()}
+        text = head + body
         receipt = None
         if records is not None:
             from graph import key
             folder, units, _ = records
             # Includes upstream executable, options, dependency signatures and
             # exact module source. Always re-evaluate the current axiom policy.
-            token = key("imports-1", units[module], text)
+            token = (key("imports-1", units[module], text) if module is not None else
+                     key("definitions-1", [(m, units[m]) for m in groups], text))
             path = folder / (token + ".json")
             if path.exists():
                 data = json.loads(path.read_text("utf-8"))
@@ -279,9 +409,10 @@ def check_imports(rows, jobs, exe="lean", env=None, modern=None, *, announce=Tru
 
     failed = False
     with ThreadPoolExecutor(max_workers=jobs) as pool:
-        for module, (result, receipt) in zip(groups, pool.map(check, groups)):
+        for module, (result, receipt) in zip(units_to_check, pool.map(check, units_to_check)):
             if report(*result):
-                print(f"Failed while importing {module}. Review the recorded types.", file=sys.stderr)
+                which = module or "the recorded definitions"
+                print(f"Failed while importing {which}. Review the recorded types and definitions.", file=sys.stderr)
                 failed = True
             elif receipt:
                 records[2][receipt[0]] = receipt[1]
@@ -294,7 +425,8 @@ def check_imports(rows, jobs, exe="lean", env=None, modern=None, *, announce=Tru
 
 def main():
     if sys.argv[1:] == ["_imports"]:
-        return check_imports(*json.load(sys.stdin.buffer))
+        rows, jobs, definitions = json.load(sys.stdin.buffer)
+        return check_imports(rows, jobs, definitions=definitions)
     parser = argparse.ArgumentParser(description=__doc__)
     parser.add_argument("map", type=Path, nargs="?", help="trusted JSON file with expected Lean types")
     checks = parser.add_mutually_exclusive_group()
@@ -302,13 +434,26 @@ def main():
                         help="Audit every theorem and axiom in the official target closure")
     checks.add_argument("--replay", nargs="+", type=name,
                         help="Check safe declarations from a private build in the upstream kernel")
-    parser.add_argument("--plan", action="store_true", help="validate the claim graph only")
+    checks.add_argument("--plan", action="store_true", help="validate the claim graph only")
+    checks.add_argument("--requirements", action="store_true",
+                        help="Compare the recorded types and list premise paths on the current draft")
+    parser.add_argument("--definitions", type=Path, help="JSON mapping core names to expected Lean terms")
+    checks.add_argument("--preflight", nargs="*", metavar="ID",
+                        help="Check all or selected expected types in the running draft service")
     parser.add_argument("--lake-arg", action="append", default=[])
     parser.add_argument("--cache", type=Path, help="Run official Lean in a clean TOML project with matching pins")
     parser.add_argument("--jobs", type=int, default=2, help="Concurrent official import checks")
     args = parser.parse_args()
     if args.jobs < 1:
         parser.error("Require positive --jobs")
+    definitions = None
+    if args.definitions:
+        if args.targets or args.replay or args.plan or not args.map:
+            parser.error("Use --definitions with a claim map and a type or export check")
+        definitions = json.loads(args.definitions.read_text(encoding="utf-8-sig"))
+        if not isinstance(definitions, dict) or not definitions:
+            parser.error("Provide a nonempty JSON mapping of names to independent definition terms")
+        definitions = {name(k): line(v, "definition") for k, v in definitions.items()}
     if args.targets or args.replay:
         if args.map or not args.cache or args.lake_arg or args.plan:
             parser.error("Use --all or --replay with --cache and no claim map")
@@ -317,17 +462,33 @@ def main():
     if not args.map:
         parser.error("Provide a claim map or --all MODULE ... --cache PATH")
     rows = load_claims(args.map)
+    if args.requirements:
+        if args.cache or args.lake_arg:
+            parser.error("Requirements use the running project service")
+        result = requirements(rows, definitions)
+        print(json.dumps(result, ensure_ascii=False))
+        return 0 if result["ok"] else 1
+    if args.preflight is not None:
+        if args.cache or args.lake_arg:
+            parser.error("Preflight uses the running project service")
+        if args.preflight:
+            selected = set(args.preflight)
+            rows = [r for r in rows if r["id"] in selected]
+            if len(rows) != len(args.preflight):
+                parser.error("Use distinct claim IDs from the map")
     for row in rows:
         deps = ", ".join(row["depends"]) or "none"
         print(f'{row["id"]} -> {row["module"]} / {row["declaration"]} (requires {deps})')
     if args.plan:
         print("Plan only. No proofs checked.")
         return 0
+    if args.preflight is not None:
+        return preflight(rows, definitions)
     if args.cache:
         if args.lake_arg:
             parser.error("Choose a Lake build or a matching dependency checkout")
-        return audit_cached(rows, args.cache, args.jobs)
-    return audit(rows, ["lake", *args.lake_arg], args.jobs)
+        return audit_cached(rows, args.cache, args.jobs, definitions=definitions)
+    return audit(rows, ["lake", *args.lake_arg], args.jobs, definitions=definitions)
 
 
 if __name__ == "__main__":

@@ -287,9 +287,19 @@ def prior_build(dest, order, flavor):
     if dest.is_symlink() or not (dest / "inputs.json").is_file():
         raise ValueError("Unexpected private library directory")
     record = json.loads((dest / "inputs.json").read_text("utf-8"))
-    if record.get("graph") != flavor or set(record.get("units", {})) != set(order):
+    # A growing branch can publish new units alongside its existing imports.
+    # If any old module drops out, build a fresh tree so it cannot shadow imports.
+    units = set(record.get("units", {}))
+    if record.get("graph") != flavor or not units or not units.issubset(order):
         return {}
+    if len(units) < len(order) and output_paths(dest) != set(record["outputs"]):
+        raise ValueError("Invalid private library output before extending the graph")
     return record
+
+
+def output_paths(dest):
+    return {str(Path(directory).relative_to(dest) / f)
+            for directory, _, names in os.walk(dest) for f in names if f.endswith(PARTS)}
 
 
 def large_change(previous, order, hashes):
@@ -320,9 +330,7 @@ def unchanged(project, dest, flavor, targets, config, verified):
     # Detect extra parts (e.g. a private body in a formerly legacy module)
     # as well as missing files or byte changes with the same timestamp.
     outputs = record["outputs"]
-    files = {str(Path(directory).relative_to(dest) / f)
-             for directory, _, names in os.walk(dest) for f in names if f.endswith(PARTS)}
-    if (files != set(outputs) or
+    if (output_paths(dest) != set(outputs) or
             any(str(module_path(n).with_suffix(".olean")) not in outputs for n in units) or
             None in verify_files(dest, outputs).values()):
         raise ValueError("Invalid private library output in previous build")
@@ -337,6 +345,7 @@ def unchanged(project, dest, flavor, targets, config, verified):
 def replace_unit(new, current, backup, rollback, outputs, invalidate):
     """Only the exclusive builder can publish. Dependents wait for the whole unit."""
     backup.parent.mkdir(parents=True, exist_ok=True)
+    current.parent.mkdir(parents=True, exist_ok=True)
     for ext in PARTS:
         src, dst, prev = (p.with_suffix(ext) for p in (new, current, backup))
         if ext in outputs and dst.is_file() and fingerprint(dst) == outputs[ext]:
@@ -489,7 +498,7 @@ def build(project, exe, dirs, targets, *, jobs=3, threads=4, store_root=None, de
             ident = key(flavor, n, hashes[n], imports)
             entry = store_root / ident[:2] / ident
             hit = True
-            if previous and previous["units"][n] == ident:
+            if previous and previous["units"].get(n) == ident:
                 found = parts(lib / module)
                 expected = {e: previous["outputs"][str(module.with_suffix(e))] for e in PARTS
                             if str(module.with_suffix(e)) in previous["outputs"]}

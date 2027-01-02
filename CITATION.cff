@@ -5,11 +5,11 @@ title: LeanSprint
 authors:
   - family-names: Yin
     given-names: Zihang
-version: "0.3.0"
-date-released: "2026-12-26"
+version: "0.4.2"
+date-released: "2027-01-02"
 license: Apache-2.0
 repository-code: "https://github.com/jason003355/LeanSprint"
-url: "https://github.com/jason003355/LeanSprint/releases/tag/v0.3.0"
+url: "https://github.com/jason003355/LeanSprint/releases/tag/v0.4.2"
 abstract: >-
   LeanSprint helps AI agents write, compile, and check Lean 4 code.
   It transfers proofs across revisions, schedules incremental builds,

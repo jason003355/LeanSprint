@@ -170,7 +170,18 @@ python "$LF" finish Paper.Main --cache "$CACHE" --report ../work --report ../pas
 
 `finish` checks the original and proposed source digests, assembles the complete project and runs an independent strict compilation and axiom audit. Unfinished dependencies and failed checks prevent publication. The output directory itself is the project root. It skips another round of speculative proof search. Use `finish --replay` with a separate output directory for a private build with upstream kernel replay. The scope and limitations of each audit are in [Compiler](compiler.md).
 
-For new, self-contained legacy files with just `import Mathlib`, keep the project service running and add `--trim Paper.Bounds Paper.Choices` to `finish`. LeanSprint asks [ImportGraph](https://github.com/leanprover-community/import-graph) for candidate imports. It rechecks the new text and compares local declaration names, universe parameters, type representations and non-theorem values. Missing syntax or a changed declaration stops the command. Only the assembled copy gets smaller imports. The full selected graph must still pass the requested audit. Narrowing imports can change what external clients see. Review the public surface and run the project tests.
+### Reduce full Mathlib imports
+
+Start with `plan Paper.Main --json`. A full Mathlib import in a shared file affects every downstream module in a clean build. For a legacy project whose entry files each have a single plain `import Mathlib` line, use the running project service to try a narrower header.
+
+```sh
+python "$LF" plan Paper.Main --trim
+python "$LF" finish Paper.Main --cache "$CACHE" --out ../checked --trim
+```
+
+The preview is optional and reads saved sources. The second command works on a private copy and repeats the analysis after applying any `--report` proposals. Use bare `--trim` for all full imports, or `--trim Paper.Bounds Paper.Choices` to select entry files. Keep the final destination new. Avoid `--follow` with this operation.
+
+The analysis uses [ImportGraph](https://github.com/leanprover-community/import-graph) and Lean's syntax to include dependencies used by downstream proofs. Selected entry files share one candidate list. A mixed consumer still importing all of Mathlib through another branch is left to the final build. Review the `before` and `after` counts as sizes of the combined imported environment. The `import_preflight` check compares local names, universe parameters, types and non-theorem values in the combined sources. A change or a failed check stops the export. An independent build and axiom audit must pass before `finish` publishes the copy. Check actual downstream clients, since narrower imports change which library declarations they inherit.
 
 If modules still need to combine partial proposals, integrate accepted terms from each branch. Include earlier output directories for modules omitted from later trials.
 

@@ -133,6 +133,7 @@ def main(argv):
     cli.add_argument("--import", action="append", type=name, dest="imports", default=[])
     cli.add_argument("--hint", nargs=2, action="append", default=[], metavar=("CLAIM_ID", "TACTIC"))
     cli.add_argument("--plan", type=Path, help="JSON object mapping claim IDs to complete proof bodies")
+    cli.add_argument("--outline", type=Path, help="Use a source-bound outline for proof search")
     cli.add_argument("--paper", type=Path, help="Attach source proofs by claim ID or by Lean name")
     cli.add_argument("--from", dest="donor", type=Path, help="Trusted older Lean source file or tree")
     cli.add_argument("--write", action="store_true", help="Create new modules after all preflights pass")
@@ -142,6 +143,12 @@ def main(argv):
         hints[claim].append(tactic)
     start = time.perf_counter()
     claims = load_claims(args.map)
+    if args.outline:
+        import outline
+        paper = args.map.parent / json.loads(args.map.read_text("utf-8-sig"))["paper"].strip()
+        for key, suggestions in outline.hints(args.outline, paper, claims, args.imports).items():
+            room = 13 - len(hints[key])
+            hints[key].extend(suggestions[:max(room, 0)])
     passages = Passages(args.paper) if args.paper else None
     if passages and passages.source.resolve() != (
             args.map.parent / json.loads(args.map.read_text("utf-8-sig"))["paper"].strip()).resolve():

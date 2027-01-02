@@ -1,5 +1,6 @@
 """Source passages and their connections to Lean declarations are reading aids only."""
 import io
+from importlib.util import find_spec
 import json
 from contextlib import redirect_stdout
 from pathlib import Path
@@ -32,6 +33,57 @@ class Paper(unittest.TestCase):
 
     def write(self, name, text):
         self.save(Path(name + ".lean"), text)
+
+    def test_pdf_page_selection(self):
+        self.assertEqual(paper.page_selection("3,1-2,3", 3), [3, 1, 2])
+        for invalid in ("", "2-", "1-4", "0", "3-2", "-1", "3,,1"):
+            with self.assertRaises(ValueError):
+                paper.page_selection(invalid, 3)
+
+    @unittest.skipUnless(find_spec("pymupdf"), "optional PDF reader")
+    def test_pdf_index_pages_images_and_changed_graphics(self):
+        import pymupdf
+        pdf = Path("notes.pdf")
+        with pymupdf.open() as doc:
+            doc.new_page().insert_text((72, 72), "LEMMA1. First statement")
+            doc.new_page().insert_text((72, 72), "Proof. First step", render_mode=3)
+            doc.new_page().insert_text((72, 72), "Last step")
+            doc.new_page()
+            doc.save(str(pdf))
+        with redirect_stdout(io.StringIO()) as buf:
+            paper.main([str(pdf)])
+        outline = json.loads(buf.getvalue())
+        self.assertEqual(outline["page_first_lines"], [1, 2, 3, 4])
+        self.assertEqual([x["page"] for x in outline["possible_headings"]], [1, 2])
+        self.assertEqual([x["page"] for x in outline["notes"]], [2, 4])
+        with redirect_stdout(io.StringIO()) as buf:
+            paper.main([str(pdf), "--pages", "2-3", "--images", "images"])
+        self.assertIn("2  Proof. First step", buf.getvalue())
+        self.assertNotIn("First statement", buf.getvalue())
+        self.assertEqual({f.name for f in Path("images").iterdir()}, {"page-2.png", "page-3.png"})
+        self.assertGreater(pymupdf.Pixmap("images/page-3.png").width, 0)
+        mapping = {"L": dict(statement=[1, 1], proofs=[[2, 3]], lean=["Demo#step"])}
+        self.save(self.links, json.dumps(mapping))
+        old = paper.build(pdf, mapping=self.links)
+        self.save(self.idx, json.dumps(old))
+        check = paper.Passages(self.idx)
+        target = {}
+        check.attach(target, "Demo", "step")
+        passage = check.packet()["excerpts"]["L"]["proofs"][0]
+        self.assertEqual(passage["pages"], [2, 3])
+        self.assertEqual(passage["inspect_images"], [2])
+        self.assertIn("Last step", passage["text"])
+        with pymupdf.open(str(pdf)) as doc:
+            doc[0].draw_line((20, 20), (40, 20))
+            changed = doc.tobytes()
+        pdf.write_bytes(changed)
+        new = paper.build(pdf, mapping=self.links)
+        self.assertTrue(paper.changes(old, new)["pdf_changed"])
+        with self.assertRaisesRegex(ValueError, "paper changed"):
+            paper.Passages(self.idx)
+        self.save(self.links, json.dumps({"empty": dict(statement=[4, 4])}))
+        with self.assertRaisesRegex(ValueError, "Empty PDF passage"):
+            paper.build(pdf, mapping=self.links)
 
     def test_detached_and_nested_proofs_changed_dependency(self):
         self.save(self.source, r"""

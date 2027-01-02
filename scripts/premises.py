@@ -1,6 +1,7 @@
 """Rank earlier project statements and link to their source without reading later proofs as hints."""
 from __future__ import annotations
 
+from array import array
 from collections import Counter, defaultdict, deque
 from dataclasses import dataclass
 from math import log
@@ -16,6 +17,116 @@ DECL = re.compile(
 EDGE = re.compile(r"(?m)^\S")
 SYMBOLS = re.compile(r"[\w']+")
 STOP = set("theorem lemma Prop Type Sort fun let have then else match with do by false true Nat Real".split())
+
+
+class Catalog:
+    """Lexical candidates from one immutable import header. Lean checks the hits."""
+    auxiliary = re.compile(r"\.(?:noConfusion(?:Type)?|casesOn|recOn|match_\d+|eq_\d+)$")
+
+    @staticmethod
+    def base(q):
+        prefix, _, suffix = q.rpartition(".")
+        return prefix if prefix and suffix in ("mp", "mpr", "1", "2") else q
+
+    @staticmethod
+    def missing(output):
+        names = (a or b for a, b in re.findall(
+            r"Unknown (?:constant|identifier) `([\w'.!?]+)`|`([\w'.!?]+)` has been deprecated", output))
+        return list(dict.fromkeys(n for n in names if 3 <= len(n) <= 256))[:6]
+
+    def __init__(self, names):
+        self.items = []
+        self.known = set()
+        self.postings = defaultdict(lambda: array("I"))
+        for n in names:
+            if not n or n in self.known or self.auxiliary.search(n):
+                continue
+            i = len(self.items)
+            self.items.append(n)
+            self.known.add(n)
+            for term in set(n.lower().replace(".", "_").split("_")):
+                if len(term) >= 2:
+                    self.postings[term].append(i)
+
+    def neighbors(self, q):
+        """One typo, transposition or change of word boundary."""
+        if not 5 <= len(q) <= 96:
+            return []
+        hits = set()
+        for i in range(len(q)+1):
+            left, right = q[:i], q[i:]
+            if right:
+                hits.add(left + right[1:])
+            if len(right) >= 2:
+                hits.add(left + right[1] + right[0] + right[2:])
+            for c in "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789₀₁₂₃₄₅₆₇₈₉_.'":
+                hits.add(left + c + right)
+                if right:
+                    hits.add(left + c + right[1:])
+        hits.intersection_update(self.known)
+        # A rename like integral_finset_sum → integral_finsetSum changes
+        # two characters. Also handle a namespace supplied by an open command.
+        for m in re.finditer(r"(?<=[a-z0-9])(?:_[a-z]|[A-Z])", q):
+            change = m[0][1].upper() if m[0][0] == "_" else "_" + m[0].lower()
+            alt = q[:m.start()] + change + q[m.end():]
+            if alt in self.known:
+                hits.add(alt)
+            tokens = alt.lower().replace(".", "_").split("_")
+            posting = min((self.postings.get(t, ()) for t in tokens if len(t) >= 2),
+                          key=len, default=())
+            hits.update(self.items[i] for i in posting if self.items[i].endswith("." + alt))
+        return sorted(hits)
+
+    def lookup(self, q, limit=3):
+        if q not in self.known:
+            q = self.base(q)
+        if q in self.known:
+            return [q]
+        close = self.neighbors(q)
+        prefix, _, last = q.lower().rpartition(".")
+        pattern = q.lower().replace(".", "_").split("_")
+        suffix = "." + q.rsplit(".", 1)[-1]
+        query = {s for s in pattern if len(s) >= 2}
+        scores = defaultdict(float)
+        total = 0.0
+        for term in sorted(query):
+            posting = self.postings.get(term, ())
+            w = log((len(self.items) + 1) / (len(posting) + 1)) + 1
+            total += w
+            for i in posting:
+                scores[i] += w
+        if not scores:
+            return close[:limit]
+        best = max(scores.values())
+        # Prefer an exact suffix to one spelling edit, then compare rare terms and order.
+        order = [(-130, len(n), n) for n in close]
+        for i, weight in scores.items():
+            n = self.items[i]
+            if weight < 0.62 * best and not n.endswith(suffix):
+                continue
+            head, _, leaf = n.lower().rpartition(".")
+            exact = last == leaf
+            if not exact and not set(leaf.split("_")).intersection(query):
+                continue
+            parts = n.lower().replace(".", "_").split("_")
+            surplus = len({s for s in parts if len(s) >= 2} - query)
+            score = weight / total * 100 - surplus * 5
+            if prefix and (head == prefix or head.endswith("." + prefix)):
+                score += 12
+            if last.startswith(leaf + "_") or leaf.startswith(last + "_") or (
+                    len(last) >= 5 and leaf.startswith(last)):
+                score += 8
+            if exact:
+                score += 33
+            if n.endswith("." + q):
+                score += 30
+            if weight == total:
+                rest = iter(parts)
+                if all(t in rest for t in pattern):
+                    score += 12
+            if score >= 45 and n not in close:
+                order.append((-round(score, 3), len(n), n))
+        return [s for _, _, s in sorted(order)[:limit]]
 
 
 def words(s):

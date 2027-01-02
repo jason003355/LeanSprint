@@ -9,13 +9,14 @@ import os
 from pathlib import Path
 from queue import Queue, Empty
 import secrets
+import sqlite3
 import subprocess as sp
 from tempfile import TemporaryDirectory
 import threading
 import time
 from dataclasses import dataclass, field
 
-from batch import Batch, DeclarationError, Import, name, report, header, stamp
+from batch import Batch, DeclarationError, Import, name, profile_report, report, header, stamp
 import native
 from images import Image
 
@@ -55,6 +56,7 @@ class Job:
     source: str = ""
     mapping: dict = field(default_factory=dict)
     probe: dict | None = None
+    source_id: str | None = None
 
     def tactic_position(self):
         codes = self.args.get("tactics")
@@ -95,6 +97,8 @@ class Job:
 
     def finish(self, ok, output="", **fields):
         if not self.future.done():
+            if self.source_id is not None:
+                fields["source_id"] = self.source_id
             if self.args.get("trial_source") and fields.get("scope") == "full_preflight":
                 fields["scope"] = "provisional_module"
             if self.args.get("op") == "iterate" and fields.get("mode") in (
@@ -103,7 +107,8 @@ class Job:
                 if "replay_reason" in self.args:
                     fields["replay_reason"] = self.args["replay_reason"]
             if self.args.get("op") == "focus":
-                fields.update(scope="prefix", through=self.args.get("through"))
+                scope = "profile_prefix" if "profile_from" in self.args else "prefix"
+                fields.update(scope=scope, through=self.args.get("through"))
                 if fields.get("mode") in ("first", "incremental", "hit", "joined"):
                     fields["base_mode"], fields["mode"] = fields["mode"], "focus"
             self.future.set_result(dict(ok=ok, output=output,
@@ -130,6 +135,7 @@ class Worker:
         self.stats = stats
         self.proc = None
         self.checkpoint = None
+        self.catalog = None
         self.prefix = "flow-" + secrets.token_hex(12)
         self.bank = collections.OrderedDict()
         self.executor = ThreadPoolExecutor(max_workers=1)
@@ -159,6 +165,7 @@ class Worker:
     def stop(self):
         self.bank.clear()
         self.checkpoint = None
+        self.catalog = None
         if self.proc:
             p, self.proc = self.proc, None
             with suppress(OSError):
@@ -248,11 +255,58 @@ class Worker:
             context = {k: data[k] for k in ("goal", "other_goals")}
         else:
             context = memo[2]
-        # Keep at most the last batch for one position per retained source.
-        row["_memo"] = pos, {c: known[c] for c in codes}, context
+        # Preserve earlier alternatives when a writer pivots on the very same snapshot.
+        # Never share this cache across a new position, file or worker.
+        row["_memo"] = pos, dict(list(known.items())[-48:]), context
         self.stats("trial_runs", len(missing))
         self.stats("trial_hits", len(codes) - len(missing))
         return dict(context, trials=[known[c] for c in codes], trial_runs=len(missing))
+
+    def find(self, queries, limit):
+        """Ask the live header for exact types. Only misses need a name index."""
+        from premises import Catalog
+
+        def describe(names):
+            rows = self.exchange(dict(signatures=list(dict.fromkeys(names))))
+            if not isinstance(rows, list):
+                raise ValueError(rows.get("error", "Expected Lean signatures"))
+            return {r["name"]: r for r in rows}
+
+        # A projection is a term, but its parent can be an exact library name.
+        hits = describe([*queries, *(Catalog.base(q) for q in queries)])
+        choices = {}
+        for q in queries:
+            if q in hits:
+                choices[q] = [q]
+                continue
+            if (base := Catalog.base(q)) in hits:
+                choices[q] = [base]
+                continue
+            if self.catalog is None:
+                data = self.exchange(dict(importedNames=True))
+                if not isinstance(data, str):
+                    raise ValueError(data.get("error", "Expected imported names"))
+                self.catalog = Catalog(data.splitlines())
+            choices[q] = self.catalog.lookup(q, limit)
+        extra = [n for ns in choices.values() for n in ns if n not in hits]
+        if extra:
+            hits.update(describe(extra))
+        return [dict(query=q, exact=q in hits, matches=[hits[n] for n in ns if n in hits])
+                for q, ns in choices.items()]
+
+    def inputs(self, job, slot):
+        project = list(job.batch.dependencies)
+        project.extend(m for m, _ in job.batch.frontier if job.batch.seen_time(m))
+        rows = self.exchange(dict(inputsSlot=slot, modules=project, queries=job.args["inputs"]))
+        if not isinstance(rows, list):
+            raise ValueError(rows.get("error", "Expected Lean binders"))
+        groups = {}
+        for row in rows:
+            key = row.pop("name"), row.pop("kind")
+            groups.setdefault(key, []).append(row)
+        result = [dict(name=n, kind=k, count=len({r["declaration"] for r in uses}), uses=uses)
+                  for (n, k), uses in groups.items()]
+        return sorted(result, key=lambda group: (-group["count"], group["name"]))
 
     def answer(self, jobs, row, mode, parent_chars=0):
         for i, j in enumerate(jobs):
@@ -269,6 +323,17 @@ class Worker:
                 if j.probe is not None:
                     start = time.perf_counter()
                     r = self.trials(row, j.probe)
+                    if "track" in j.args and "error" not in r:
+                        import coach
+                        at = j.probe["line"], j.probe["column"]
+                        before = j.source.split("\n", at[0])
+                        prefix = "\n".join([*before[:at[0]-1], before[at[0]-1][:at[1]-1]])
+                        context = coach.digest(repr((j.batch.key(), prefix, at)))
+                        try:
+                            coach.guide(j.args, r, context,
+                                        lambda codes: self.trials(row, dict(j.probe, tactics=codes)))
+                        except (OSError, ValueError, sqlite3.Error) as e:
+                            r["history_error"] = str(e)
                     if "error" in r:
                         j.finish(False, r["error"], mode="probe-error")
                         continue
@@ -280,8 +345,38 @@ class Worker:
                              base_ok=ok, base_mode=effective,
                              probe_ms=round((time.perf_counter()-start)*1000, 3), **r)
                     continue
+                extra = {}
+                if "errors" in row and "warnings" in row:
+                    extra.update(errors=row["errors"], warnings=row["warnings"],
+                                 warnings_only=bool(row["warnings"] and not row["errors"]))
+                if j.args["op"] == "claims":
+                    extra["scope"] = "claim_preflight"
+                if ok and "inputs" in j.args:
+                    extra["inputs"] = self.inputs(j, row["slot"])
+                    if not j.batch.unchanged():
+                        j.finish(False, "Inputs changed during declaration inspection", mode="stale")
+                        continue
+                if j.args["op"] == "focus" and "profile_from" in j.args:
+                    source = j.batch.files[j.batch.targets[0]][4]
+                    msg, extra["profile"] = profile_report(msg, source, j.args["profile_from"],
+                                                           j.args["through"], j.args["budget"])
+                if ok and j.args.get("suggest") and len(j.batch.dependencies) > 1:
+                    impact = j.batch.impact()
+                    if impact["mathlib_entries"]:
+                        extra["import_impact"] = impact
+                if not ok and j.args.get("suggest"):
+                    from premises import Catalog
+                    if queries := Catalog.missing(msg):
+                        try:
+                            extra["suggestions"] = self.find(queries, 3)
+                        except ValueError as exc:
+                            extra["lookup_error"] = str(exc)
+                        if not j.batch.unchanged():
+                            j.finish(False, "Inputs changed during lookup", mode="stale")
+                            continue
                 j.finish(ok, msg, mode=effective, lean_ms=0 if effective in ("hit", "joined")
                          else row["millis"], reused_prefix_chars=parent_chars,
+                         **extra,
                          **(self.timing if effective == "first" else {}))
             except ValueError as e:
                 j.finish(False, str(e), mode=effective)
@@ -639,6 +734,20 @@ class Worker:
             # Identical pure proof inputs in the same wave share one result.
             groups = collections.defaultdict(list)
             for j in jobs:
+                if j.args["op"] == "find":
+                    timing = {}
+                    if j is first and need_start:
+                        timing, self.timing = self.timing, {}
+                    try:
+                        matches = self.find(j.args["queries"], j.args.get("limit", 3))
+                    except ValueError as exc:
+                        j.finish(False, str(exc), mode="lookup-error", **timing)
+                        continue
+                    if not j.batch.unchanged():
+                        j.finish(False, "Imports changed during lookup", mode="stale")
+                    else:
+                        j.finish(True, mode="find", scope="imported_declarations", results=matches, **timing)
+                    continue
                 groups[j.source].append(j)
             missing = []
             for source, requests in groups.items():
@@ -894,6 +1003,40 @@ class Pool:
             j.finish(False, str(e), mode="compile-error")
 
     def prepare(self, j):
+        if "approach" in j.args or "need" in j.args:
+            import coach
+            coach.notes(j.args.get("approach"), j.args.get("need"))
+        if any(k in j.args for k in ("track", "pivot", "approach", "need")):
+            target = j.args.get("track")
+            if (j.args.get("op") != "probe" or not isinstance(target, str)
+                    or not 0 < len(target.strip()) <= 256 or type(j.args.get("pivot", False)) is not bool):
+                raise ValueError("Use probe --track TARGET to keep local history or request a pivot")
+        if "inputs" in j.args:
+            selected = j.args["inputs"]
+            if j.args.get("op") != "check" or not isinstance(selected, list) or not selected:
+                raise ValueError("Check takes a nonempty list of declaration names for inputs")
+            j.args["inputs"] = list(dict.fromkeys(name(q) for q in selected))
+        if "profile_from" in j.args and j.args.get("op") != "focus":
+            raise ValueError("Profile one declaration with focus")
+        if "suggest" in j.args and (j.args.get("op") != "check" or type(j.args["suggest"]) is not bool):
+            raise ValueError("Only check takes a boolean suggest option")
+        if j.args.get("op") == "find":
+            from premises import Catalog
+            queries = j.args.get("queries")
+            imports = j.args.get("imports", ["Mathlib"])
+            limit = j.args.get("limit", 3)
+            if (self.stage_flags is not None or set(j.args) - {"op", "queries", "imports", "limit"}
+                    or not isinstance(queries, list) or not 1 <= len(queries) <= 32
+                    or not isinstance(imports, list) or not 1 <= len(imports) <= 32
+                    or not all(isinstance(s, str) and len(s) <= 256 for s in queries + imports)
+                    or type(limit) is not int or not 1 <= limit <= 5):
+                raise ValueError("Find takes 1–32 names, 1–32 compiled imports and a limit of 1–5")
+            for q in queries:
+                # Queries are sent as names in JSON, never as file paths or Lean source.
+                name(Catalog.base(q).replace("?", "'").replace("!", "'"))
+            j.args.update(queries=list(dict.fromkeys(queries)),
+                          modules=["LeanSprintLookup"],
+                          text="".join(f"import {name(n)}\n" for n in imports))
         if not isinstance(j.args.get("modules"), list) or not isinstance(j.args.get("axioms", []), list):
             raise ValueError("Expected arrays of module and axiom names")
         modules = list(dict.fromkeys(name(m) for m in j.args["modules"]))
@@ -905,7 +1048,8 @@ class Pool:
             if "text" in j.args:
                 raise ValueError("Build uses saved files only")
             return
-        if j.args["op"] not in ("check", "prepare", "probe", "focus", "repair", "solve", "iterate", "combine"):
+        if j.args["op"] not in ("check", "find", "claims", "inspect_imports", "prepare", "probe", "focus",
+                               "repair", "solve", "iterate", "combine"):
             raise ValueError("Unknown command")
         if j.args["op"] == "iterate" and type(j.args.get("replay", False)) is not bool:
             raise ValueError("Expected a boolean for replay")
@@ -931,6 +1075,31 @@ class Pool:
         if self.verified and Batch.configuration() != self.config:
             raise ValueError("Project configuration changed. Restart the service.")
         j.batch = Plan(self.cache, self.src, self.lib, modules, overlay, self.verified)
+        if j.args["op"] == "check" and j.args.get("requirements"):
+            source, _ = j.batch.render([])
+            j.source_id = native.digest(repr(j.batch.key()).encode() + b"\0" + source.encode())
+        if j.args["op"] == "claims":
+            from audit import claim_tests
+            if overlay or axioms or self.stage_flags is not None or "through" in j.args:
+                raise ValueError("Claim preflight needs saved sources in a project service")
+            body, j.args["axioms"], locations = claim_tests(j.args["claims"], j.args.get("definitions"))
+            source, j.mapping = j.batch.render([])
+            if j.args.get("requirements"):
+                j.source_id = native.digest(repr(j.batch.key()).encode() + b"\0" + source.encode())
+            offset = source.count("\n")
+            j.mapping.update({offset + i: pos for i, pos in locations.items()})
+            j.source = source + body
+            return
+        if j.args["op"] == "inspect_imports":
+            # The input is already a Batch.render projection plus the import probe.
+            # Wrapping it in another section would discard the entire checked prefix.
+            if (not overlay or axioms or self.stage_flags is not None or j.batch.modern
+                    or j.batch.order != modules or "through" in j.args):
+                raise ValueError("Expected one assembled legacy source with compiled imports")
+            j.source, j.mapping = j.args["text"], {}
+            return
+        if j.args["op"] == "find" and j.batch.order != modules:
+            raise ValueError("Find requires compiled imports. Check local draft names in their file.")
         if self.stage_flags is not None:
             j.batch.stage_flags = self.stage_flags[modules[0].split(".")[0]]
             if "trial_source" in j.args:
@@ -943,12 +1112,15 @@ class Pool:
             j.source, j.mapping = j.batch.render(axioms)
             return
         through = j.args.get("through")
+        profile = None
         if j.args["op"] == "focus":
             if type(through) is not int:
                 raise ValueError("Focus needs an integer through line")
+            if "profile_from" in j.args or "budget" in j.args:
+                profile = j.args.get("profile_from"), j.args.setdefault("budget", 5000)
         elif "through" in j.args:
             raise ValueError("Only focus accepts a through line")
-        j.source, j.mapping = j.batch.render(axioms, through=through)
+        j.source, j.mapping = j.batch.render(axioms, through=through, profile=profile)
         if j.args["op"] == "probe":
             j.probe = j.tactic_position()
 
@@ -997,7 +1169,8 @@ class Pool:
                 elif j.args.get("op") == "build":
                     self.prepare(j)
                     builds.append(j)
-                elif j.args.get("op") in ("check", "prepare", "probe", "focus", "repair", "solve", "iterate", "combine"):
+                elif j.args.get("op") in ("check", "find", "claims", "inspect_imports", "prepare", "probe",
+                                          "focus", "repair", "solve", "iterate", "combine"):
                     if not self.direct and not Path("lake-manifest.json").exists():
                         sp.run([*self.lake, "env", "lean", "--version"], check=True, capture_output=True)
                     self.prepare(j)

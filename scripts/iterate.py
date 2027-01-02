@@ -149,17 +149,65 @@ def complete_plans(choices, ranges, raw, delta, exchange, slot, row, query):
     return trials, attempts
 
 
+def diagnostic_edit(kind, old, text):
+    """Construct an edit from a specific Lean diagnostic, never from a guessed name."""
+    if not old or any(s in old for s in ('"', "--", "/-", "-/", "«", "»", "\r")):
+        return None
+    ident = r"[\w']+(?:\.[\w']+)*"
+    if kind == "deprecatedName":
+        match = re.fullmatch(r"\x60(" + ident + r")\x60 has been deprecated: Use \x60(" +
+                             ident + r")\x60 instead\.?", text.strip())
+        if not match or not re.fullmatch(ident, old):
+            return None
+        source, dest = match.groups()
+        if source == old:
+            return dest
+        prefix = source.removesuffix(old)
+        if source.endswith("." + old) and dest.startswith(prefix):
+            return dest[len(prefix):]
+    if kind == "sequence" and old == "<;>" and text == ";":
+        return ";"
+    if kind == "linter.unnecessarySimpa" and old.startswith("simpa") and "\n" not in old:
+        if re.match(r"simpa(?:\s|$)", old) and text == "simp" + old[5:]:
+            return text
+    if kind == "simpaMismatch" and not text:
+        # Use Lean's stronger definitional-equality check only for this exact
+        # failing simpa. Do not rewrite proof arguments or existing using!.
+        m = re.match(r"simpa\s+(?:only\s+)?(?:\[[^\[\]\n]*\]\s+)?using(?=\s)", old)
+        if m:
+            return old[:m.end()] + "!" + old[m.end():]
+    if kind == "argumentMismatch" and re.fullmatch(r"[\w']+", old):
+        # Insert a typed interval-membership introduction. No term from the
+        # printed diagnostic is ever spliced into the Lean source.
+        m = re.fullmatch(r"Application type mismatch: The argument\s+(\S+)\s+has type\s+(.+?)"
+                         r"\s+but is expected to have type\s+(.+?)\s+∈ Set\.(Ioi|Iio|Ici|Iic) [^\n]+"
+                         r"\s+in the application\s+.+", text.strip(), re.S)
+        if m and m[1] == old:
+            op = "<" if m[4] in ("Ioi", "Iio") else "≤"
+            if " " + op + " " in m[2]:
+                return "(Set.mem_" + m[4] + ".mpr " + old + ")"
+    return None
+
+
 def corrected(body, hints):
-    """Use only the narrow, proof-local edits offered by the Lean editor."""
+    """Apply proof-local candidates. The caller must recheck against the original declaration."""
     raw = body.encode()
     changes = []
     for kind, a, b, text in hints:
-        if not 0 <= a < b <= len(raw) or "\n" in text or "\r" in text:
+        if not 0 <= a < b <= len(raw):
             continue
-        old = raw[a:b].decode()
-        if old == text or any(t in old for t in ("\n", "/-", "--", '"')):
+        try:
+            old = raw[a:b].decode()
+        except UnicodeDecodeError:
             continue
-        if kind == "closed":
+        if kind in {"deprecatedName", "sequence", "linter.unnecessarySimpa",
+                    "simpaMismatch", "argumentMismatch"}:
+            text = diagnostic_edit(kind, old, text)
+            if not text or text == old:
+                continue
+        elif old == text or "\n" in text or "\r" in text or any(t in old for t in ("\n", "/-", "--", '"')):
+            continue
+        elif kind == "closed":
             # The final tactic became redundant. Keep bullets and sequences intact.
             if b != len(raw) or text or old not in {
                     "rfl", "assumption", "trivial", "simp", "simp_all", "ring",

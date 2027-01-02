@@ -58,6 +58,10 @@ def export(directory, relative, request, answer):
                    jointly_checked=answer.get("jointly_checked", 0),
                    attempts=answer["attempts"], bodies=len(plans), transferred=answer["transferred"],
                    errors=int(not complete and not answer["remaining"]))
+    origins = [dict(line=e["line"], column=e["column"], donor=e["candidate"]) for e in answer["edits"]
+               if "file" in e.get("candidate", {})]
+    if origins:
+        summary["origins"] = origins
     write(output.with_suffix(".plan.json"), plans)
     if complete:
         # Recover the preflighted text for an early upstream build without

@@ -18,6 +18,8 @@ The portable service runs `lean --run` on the same Lean source. It supports conc
 
 ## Check and try alternatives
 
+Use [`find` and `check --suggest`](checking.md#find-imported-declarations) for library names. A lookup shares the import worker without consuming a proof slot. The name index lives only in that worker and is discarded on eviction. Exact queries skip indexing. A `find` request over `connect` takes `queries`, an optional list of `imports` and an optional `limit`. Pass `"suggest": true` on a `check` request to see suggestions alongside an unknown name error.
+
 Use `repair` when you have several replacements for a single tactic line and want a whole-file result in one request.
 
 ```sh
@@ -44,6 +46,7 @@ The engine obtains the first goal and its local context from Lean's information 
 | --- | --- |
 | `ok` in a check | Whole preflight succeeded, including requested axiom reports |
 | `ok` in a focus | The prefix checked through the requested line. The reply includes `scope: "prefix"` and `through` |
+| `ok` in a [profile](checking.md#locate-a-slow-elaboration-step) | The prefix checked under a temporary budget. The reply includes `scope: "profile_prefix"` and `profile`. Run the full check under the project's options. |
 | `ok` in a probe | The request ran and returned trial results |
 | `base_ok`, `base_mode` | Verdict and reuse mode for the unchanged source |
 | `goal`, `other_goals` | First goal before the tactic and count of other goals there |
@@ -60,6 +63,7 @@ Keep one process per client open using `python -u "$SKILL/scripts/lean_batch.py"
 {"op":"check","modules":["Paper.Main"],"axioms":["Paper.main"]}
 {"op":"repair","modules":["Paper.Main"],"line":42,"column":3,"through":45,"tactics":["simp","linarith"],"axioms":["Paper.main"]}
 {"op":"focus","modules":["Paper.Main"],"through":45}
+{"op":"focus","modules":["Paper.Main"],"profile_from":38,"through":45,"budget":5000}
 {"op":"probe","modules":["Paper.Main"],"axioms":["Paper.main"],"line":42,"column":3,"tactics":["simp","exact h"]}
 ```
 

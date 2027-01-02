@@ -60,7 +60,7 @@ def assemble(project, work, record, staged):
             shutil.copyfile(project / relative, dest)
 
 
-def verify(work, dest, lean, dirs, targets, jobs, *, replay=None, follow=None):
+def verify(work, dest, lean, dirs, targets, jobs, *, replay=None, follow=None, claims=None):
     """Strict build from the assembled sources. Never import the provisional library."""
     driver, cache = replay if replay else (lean, None)
     result = graph.build(work, driver, dirs, targets, jobs=jobs, dest=dest, cache=cache, follow=follow)
@@ -74,6 +74,15 @@ def verify(work, dest, lean, dirs, targets, jobs, *, replay=None, follow=None):
         audit_result = audit.kernel_replay(lean, [dirs[0], dest, *dirs[2:]], targets, record)
     else:
         audit_result = audit.project_axioms(lean, env, targets, record["units"])
+    if claims is not None:
+        import contextlib
+        missing = sorted({r["module"] for r in claims} - record["units"].keys())
+        modern = {m for m in record["units"] if str(graph.module_path(m).with_suffix(".olean.private"))
+                  in record["outputs"]}
+        with contextlib.redirect_stdout(sys.stderr):
+            matches = not missing and not audit.check_imports(claims, jobs, lean, env, modern, announce=False)
+        audit_result["claim_check"] = dict(ok=matches, requested=len(claims), missing_modules=missing)
+        audit_result["ok"] = audit_result["ok"] and matches
     if marker != (dest / "inputs.json").read_bytes() or not active(work, dest):
         raise ValueError("Source or dependencies changed during the audit")
     audit_result.update(compiled=result["compiled"], reused=result["reused"])
@@ -300,7 +309,7 @@ def memo(request, result):
 class Workspace:
     """One immutable declaration graph and a replaceable set of proof proposals."""
 
-    def __init__(self, key, portable, first, owner):
+    def __init__(self, key, portable, first, owner, *, allow_complete=False):
         self.key = key
         targets, cache, jobs = key
         self.project = project = Path.cwd()
@@ -329,7 +338,7 @@ class Workspace:
             self.build = graph.build(project, driver, self.dirs, list(targets), jobs=jobs,
                                      dest=self.library, cache=None if portable else cache,
                                      drafts=drafts, verified=checked, stage=first)
-            if not drafts and not first.declaration_errors:
+            if not allow_complete and not drafts and not first.declaration_errors:
                 raise ValueError("No declarations with Lean-reported placeholders in this target graph")
             self.record = json.loads((self.library / "inputs.json").read_text("utf-8"))
             _, _, priority = graph.plan(self.record["imports"], targets)
@@ -367,7 +376,7 @@ class Workspace:
                     self.previous[request["modules"][0]] = memo(request, result)
         return dict(results=replies)
 
-    def solve(self, out, donor, plans, strategy, start, first, checkpoint, replay):
+    def solve(self, out, donor, plans, strategy, start, first, checkpoint, replay, claims=None):
         targets, _, jobs = self.key
         self.reused = 0
         if first is None:
@@ -399,7 +408,7 @@ class Workspace:
                 mode = "upstream kernel replay" if replay else "the upstream compiler"
                 print(f"Checking the assembled project with {mode}", file=sys.stderr, flush=True)
                 check = verify(work, Path(tmp) / "strict", self.lean, self.dirs, list(targets), jobs,
-                               replay=self.compiler if replay else None)
+                               replay=self.compiler if replay else None, claims=claims)
                 status.update(audit=check, scope=check["scope"], ok=check["ok"])
                 if status["ok"]:
                     if not self.current():
@@ -418,19 +427,20 @@ class Workspace:
 
 
 def run(targets, cache, out, *, donor=None, plans=None, split=False, jobs=3, budget=8000,
-        portable=False, owner=None, checkpoint=False, resume=None, replay=False, fix=False):
+        portable=False, owner=None, checkpoint=False, resume=None, replay=False, fix=False, claims=None,
+        allow_complete=False):
     start = time.perf_counter()
     out = out.resolve()
     key = validate_options(Path.cwd(), targets, cache, out, donor, plans, jobs, budget)
     strategy = donor_digest(donor), split or fix, budget, fix
     old = owner.workspace if owner is not None else None
     if resume is None and old and old.key == key and old.build["ok"] and old.current():
-        return old.solve(out, donor, plans, strategy, start, None, checkpoint, replay)
+        return old.solve(out, donor, plans, strategy, start, None, checkpoint, replay, claims)
     prior = Snapshot.load(resume) if resume else old.snapshot() if old else None
     first = FirstPass(out, donor, plans, strategy, start, prior)
-    session = Workspace(key, portable, first, owner)
+    session = Workspace(key, portable, first, owner, allow_complete=allow_complete)
     try:
-        result = session.solve(out, donor, plans, strategy, start, first, checkpoint, replay)
+        result = session.solve(out, donor, plans, strategy, start, first, checkpoint, replay, claims)
         if owner is not None:
             owner.release_workspace()
             owner.workspace = session

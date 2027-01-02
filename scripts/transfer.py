@@ -3,6 +3,8 @@ from __future__ import annotations
 
 from bisect import bisect_right
 from collections import Counter, defaultdict
+from contextlib import contextmanager
+import threading
 from dataclasses import dataclass
 from difflib import SequenceMatcher
 from functools import lru_cache
@@ -17,7 +19,8 @@ DECL = re.compile(
     r"(?:theorem|lemma)[ \t]+(?P<name>[\w']+(?:\.[\w']+)*)")
 WORD = re.compile(r"[\w']+|:=|\S")
 HOLE = re.compile(r"(?:by\s+)?(?:sorry|admit)\Z")
-END = re.compile(r"(?m)^\S")
+# A closing delimiter can align with the theorem keyword (e.g. "by { ... }").
+END = re.compile(r"(?m)^(?![}\])⟩])\S")
 TOKEN = re.compile(r'--[^\n]*|/-|-/|"(?:[^"\\]|\\.)*"|:=|[()\[\]{}⦃⦄⟨⟩]|\b(?:letI?|haveI?|where)\b')
 
 
@@ -171,14 +174,43 @@ def index(files):
     return by_name, by_type, similar
 
 
+# Only the short-lived migration process publishes a snapshot. Its parent
+# independently checks every input hash before and after the entire run.
+_snapshots = {}
+_snapshot_lock = threading.Lock()
+
+
+@contextmanager
+def prepared(folder):
+    """Scan a large donor tree once across all worker threads and target files."""
+    folder = folder.resolve()
+    files = tuple((p, stamp(p)) for p in sources(folder))
+    if not files:
+        raise ValueError("Expected a prior version with Lean sources")
+    data = (frozenset(p for p, _ in files), index(files))
+    with _snapshot_lock:
+        if folder in _snapshots:
+            raise ValueError("A donor snapshot is already active")
+        _snapshots[folder] = data
+    try:
+        yield
+    finally:
+        with _snapshot_lock:
+            del _snapshots[folder]
+
+
 def propose(donor, target, body, ranges):
     """Query only Lean-reported ranges, and only whole empty proof bodies."""
     target = target.resolve()
     folder = Path(donor).resolve()
-    files = tuple((p, stamp(p)) for p in sources(folder) if p != target)
-    if not files:
-        raise ValueError("No Lean donors outside the target module")
-    by_name, by_type, similar = index(files)
+    snapshot = _snapshots.get(folder)
+    if snapshot and target not in snapshot[0]:
+        by_name, by_type, similar = snapshot[1]
+    else:
+        files = tuple((p, stamp(p)) for p in sources(folder) if p != target)
+        if not files:
+            raise ValueError("No Lean donors outside the target module")
+        by_name, by_type, similar = index(files)
     renames = helper_names(body, by_type)
     raw = body.encode()
     # Lean reports UTF-8 bytes. Convert the header offsets once, without

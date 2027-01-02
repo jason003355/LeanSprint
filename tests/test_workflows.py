@@ -49,6 +49,33 @@ class Text(Project):
             iterate.check_proposals(partial, 1, 2, [dict(index=i) for i in range(258)])
         self.assertEqual(sizes, [256, 2])
 
+    def test_diagnostic_edits_require_exact_tokens_and_messages(self):
+        body = "by\n  intro α\n  simpa only [h] using\n    hf"
+        a = body.encode().index(b"simpa")
+        hint = ["simpaMismatch", a, len(body.encode()), ""]
+        self.assertEqual(iterate.corrected(body, [hint]), body.replace(" using", " using!"))
+        self.assertIsNone(iterate.corrected(body, [["simpaMismatch", a-2, len(body.encode()), ""]]))
+        self.assertIsNone(iterate.corrected(body, [["sequence", a, a+3, ";"]]))
+        self.assertIsNone(iterate.corrected(body, [["sequence", 9, 10, ";"]]))
+        f = iterate.diagnostic_edit
+        self.assertEqual(f("sequence", "<;>", ";"), ";")
+        self.assertIsNone(f("sequence", "<;>", "; done"))
+        self.assertIsNone(f("simpaMismatch", "simpa using! hf", ""))
+        self.assertIsNone(f("simpaMismatch", "simpa [-- using x\n] using h", ""))
+        self.assertEqual(f("linter.unnecessarySimpa", "simpa [h]", "simp [h]"), "simp [h]")
+        self.assertIsNone(f("linter.unnecessarySimpa", "simpa [h]", "simp [k]"))
+        dep = "\x60A.old\x60 has been deprecated: Use \x60A.new\x60 instead"
+        self.assertEqual(f("deprecatedName", "old", dep), "new")
+        self.assertIsNone(f("deprecatedName", "old", dep.replace("A.new", "Other.new")))
+        self.assertIsNone(f("deprecatedName", "older", dep))
+        self.assertIsNone(f("deprecatedName", "old", dep.replace("A.new", "A.new; done")))
+        mismatch = ("Application type mismatch: The argument\n  hp\nhas type\n  x < y\n"
+                    "but is expected to have type\n  y ∈ Set.Ioi x\nin the application\n  F hp")
+        self.assertEqual(f("argumentMismatch", "hp", mismatch), "(Set.mem_Ioi.mpr hp)")
+        self.assertIsNone(f("argumentMismatch", "hm", mismatch))
+        self.assertIsNone(f("argumentMismatch", "hp", mismatch.replace("Ioi", "Ici")))
+        self.assertIsNone(f("argumentMismatch", "hp", mismatch.replace("Set.Ioi", "Other.Ioi")))
+
     def test_repair_uses_lean_byte_spans_and_refuses_new_instructions(self):
         body = "by\n  intro α\n  simp [α, foo]"
         raw = body.encode()
@@ -371,6 +398,32 @@ class Proofs(Project):
         self.assertEqual(result["edits"][-1]["line"], count)
         self.assertIn("exact t", result["edits"][-1]["tactic"])
         self.assertNotIn("sorry", rewrite(src, result["edits"]))
+
+    def test_diagnostic_repairs_preserve_the_statement(self):
+        src = """def step (n : Nat) := n + 1
+theorem exactNew (α : Nat) : α = α := rfl
+@[deprecated exactNew (since := "2025-01-01")] theorem exactOld (α : Nat) : α = α := rfl
+theorem fromName (n : Nat) : n = n := by sorry
+theorem closeTrivial : 1 = 1 := by sorry
+theorem viaStep (α k : Nat) (h : step α = k) : α + 1 = k := by sorry
+"""
+        plans = {"4": "by exact exactOld n", "5": "by simpa", "6": "by\n  simpa only using\n    h"}
+        opts = dict(plan=plans, tactics=["fail"])
+        strict = self.submit("solve", src, only=True, **opts)
+        self.assertFalse(strict["ok"], strict)
+        repaired = self.submit("solve", src, **opts)
+        self.assertTrue(repaired["ok"], repaired)
+        result = rewrite(src, repaired["edits"])
+        self.assertIn("exact exactNew n", result)
+        self.assertIn("by simp\n", result)
+        self.assertIn("using!\n    h", result)
+        self.assertTrue(self.submit("check", result)["ok"])
+        for wrong in (src.replace("α + 1 = k", "α + 2 = k"), src.replace("1 = 1", "1 = 2")):
+            bad = self.submit("solve", wrong, **opts)
+            self.assertFalse(bad["ok"], bad)
+            self.assertGreaterEqual(bad["remaining"], 1)
+            with self.assertRaises(ValueError):
+                apply_checked(bad)
 
     def test_editor_hints_rechecked_without_polluting_exact_mode(self):
         src = ("theorem one (α : Nat) : α = α := by sorry\n"

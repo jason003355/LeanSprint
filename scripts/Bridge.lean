@@ -14,6 +14,8 @@ structure Result where
   ok : Bool
   output : String
   millis : Nat
+  errors : Nat
+  warnings : Nat
   deriving ToJson
 
 def respond (marker : String) (value : Json) : IO Unit := do
@@ -35,10 +37,13 @@ def handle (r : Request) (header : String) (init : Command.State)
   let ctx := Parser.mkInputContext r.text "<stdin>"
   let (h, parser, log) ← Parser.parseHeader ctx
   if log.hasErrors || h.raw.reprint.getD "" != header then
-    return (⟨r.slot, false, "Import header changed. Start a new worker.", 0⟩, none)
+    return (⟨r.slot, false, "Import header changed. Start a new worker.", 0, 1, 0⟩, none)
   let state ← IO.processCommandsIncrementally ctx parser init old
-  let (ok, out) ← messages state.commandState.messages
-  return (⟨r.slot, ok, out, (← IO.monoMsNow) - start⟩, some state)
+  let log := state.commandState.messages
+  let (ok, out) ← messages log
+  let errors := log.toList.countP (·.severity == .error)
+  let warnings := log.toList.countP (·.severity == .warning)
+  return (⟨r.slot, ok, out, (← IO.monoMsNow) - start, errors, warnings⟩, some state)
 
 /-- Metadata and the environment use separate regions. Each image is private
     to one exact worker build. Validate it before using the environment. -/
@@ -1129,7 +1134,33 @@ def proofHints (init : Environment) (branch : IncrementalState) (i : Nat)
     if msg.severity == .error && (← msg.data.toString) == "No goals to be solved" then
       fixes := fixes.push (.arr #[.str "closed", toJson (p.byteIdx - proof.start.byteIdx),
         toJson (proof.stop.byteIdx - proof.start.byteIdx), .str ""])
-    if msg.severity != .information && [`linter.unusedVariables, `linter.unusedSimpArgs,
+    if msg.severity == .information then continue
+    let stop := map.ofPosition (msg.endPos.getD msg.pos)
+    if p < stop && stop ≤ proof.stop then
+      let token := String.Pos.Raw.extract map.source p stop
+      let atRange := fun (kind text : String) => Json.arr #[.str kind,
+        toJson (p.byteIdx - proof.start.byteIdx), toJson (stop.byteIdx - proof.start.byteIdx),
+        .str text]
+      -- Some lints provide only a message. Keep the exact range and never take
+      -- replacement code from prose. The broker builds a bounded candidate.
+      if msg.kind == `Lean.Linter.deprecatedAttr then
+        let detail ← msg.data.toString
+        if detail.length ≤ 512 then
+          fixes := fixes.push (atRange "deprecatedName" detail)
+      if token == "<;>" then
+        let detail ← msg.data.toString
+        if (msg.kind == `linter.unusedTactic &&
+              detail.startsWith "Unused tactic linter: `<;>` can be replaced with `;`.") ||
+            (msg.kind == `linter.unnecessarySeqFocus &&
+              detail.startsWith "Used `tac1 <;> tac2` where `(tac1; tac2)` would suffice") then
+          fixes := fixes.push (atRange "sequence" ";")
+      if msg.severity == .error && msg.kind.isAnonymous then
+        let detail ← msg.data.toString
+        if token.startsWith "simpa " && detail.startsWith "Type mismatch: After simplification, term" then
+          fixes := fixes.push (atRange "simpaMismatch" "")
+        if token.length ≤ 160 && detail.startsWith "Application type mismatch:" then
+          fixes := fixes.push (atRange "argumentMismatch" (detail.take 1500).toString)
+    if [`linter.unusedVariables, `linter.unusedSimpArgs, `linter.unnecessarySimpa,
         `linter.style.haveILetI, `Lean.Linter.deprecatedAttr].contains msg.kind then
       warnings := warnings.push (p, msg.kind.toString)
   if warnings.isEmpty then return fixes
@@ -1404,6 +1435,124 @@ def stageModule (ctx : Parser.InputContext) (parser : Parser.ModuleParserState)
     writeModule (writeIR := !Compiler.compiler.postponeCompile.get finalOpts) snap.commandState.env path
   return (snap, holes)
 
+/-- Index names only. Loading every proof or type would defeat lazy imports. -/
+def importedNames (env : Environment) : String := Id.run do
+  let mut names := ""
+  for md in env.header.moduleData do
+    for n in md.constNames do
+      if isPrivateName n || n.isInternal then continue
+      names := names ++ n.toString (escape := false) ++ "\n"
+  return names
+
+def importedSignature? (env : Environment) (n : Name) : MetaM (Option (List (String × Json))) := do
+  if isPrivateName n || n.isInternal then return none
+  let some ci := env.find? n | return none
+  let some idx := env.getModuleIdxFor? n | return none
+  let some imp := env.header.modules[idx.toNat]? | return none
+  let sig ← Core.withCurrHeartbeats <| Meta.ppExpr ci.type
+  return some [("name", toJson (n.toString (escape := false))),
+    ("module", toJson imp.module.toString), ("type", toJson (sig.pretty 128))]
+
+/-- Resolve each candidate and any declared replacement against the actual header. -/
+def importedSignatures (env : Environment) (queries : Array String) : IO Json := do
+  let act : MetaM (Array Json) := do
+    let mut rows := #[]
+    for q in queries do
+      let n := q.toName
+      let some fields ← importedSignature? env n | continue
+      let mut fields := fields
+      if let some entry := Linter.deprecatedAttr.getParam? env n then
+        fields := ("deprecated", toJson true) :: fields
+        if let some newName := entry.newName? then
+          if let some info ← importedSignature? env newName then
+            fields := ("replacement", Json.mkObj info) :: fields
+      rows := rows.push <| Json.mkObj fields
+    return rows
+  let ((rows, _), _) ← (act.run {} {}).toIO
+    { fileName := "<find>", fileMap := default } { env := env }
+  return .arr rows
+
+/-- Describe one input of an elaborated declaration. Paths use Lean's projections.
+    Preserve quantifiers. A negation, disjunction or implication is a single
+    condition, never evidence for any individual atom under that connective. -/
+private partial def inputFacts (project : Name → Bool) (owner : String) (arg : LocalDecl)
+    (value? : Option Expr) (ty : Expr) (path : String) (bound : Array Expr)
+    (parents : List Name) : MetaM (Array Json × Bool) := do
+  let ty := ty.consumeMData
+  let describe := fun (n k role : String) => do
+    let closed ← Meta.mkForallFVars bound ty
+    let text ← Meta.ppExpr closed
+    return Json.mkObj [
+      ("declaration", toJson owner), ("binder", toJson arg.userName.eraseMacroScopes.toString),
+      ("implicit", toJson (!arg.binderInfo.isExplicit)), ("name", toJson n),
+      ("kind", toJson k), ("role", toJson role), ("path", toJson path),
+      ("type", toJson (text.pretty 140))]
+  let prop ← Meta.isProp ty
+  if let .forallE name dom body bi := ty then
+    -- A premise of a premise is conditional. In particular a proof of P → Q
+    -- neither supplies P nor requires an independent proof of Q.
+    if !(← Meta.isProp dom) then
+      return ← Meta.withLocalDecl name bi dom fun x =>
+        inputFacts project owner arg (value?.map (mkApp · x)) (body.instantiate1 x)
+          path (bound.push x) parents
+  if ty.isAppOfArity ``And 2 then
+    let (ls, lp) ← inputFacts project owner arg none ty.appFn!.appArg! (path ++ ".left") bound parents
+    let (rs, rp) ← inputFacts project owner arg none ty.appArg! (path ++ ".right") bound parents
+    return (ls ++ rs, lp || rp)
+  let env ← getEnv
+  -- Unfold reducible type aliases only for identifying data structures.
+  -- Keep the predicate name and the user's displayed type intact.
+  let reduced ← Meta.withTransparency .reducible (Meta.whnf ty)
+  let bundle := reduced.getAppFn.constName?.any (fun n => project n && isStructure env n)
+  let view := if bundle then reduced else ty
+  if let some head := view.getAppFn.constName? then
+    if project head then
+      if isStructure env head && !parents.contains head then
+        if let some value := value? then
+          let mut fields := #[]
+          let mut hasProof := false
+          for field in getStructureFields env head do
+            let f ← Meta.mkProjection value field
+            let (facts, proofField) ← inputFacts project owner arg (some f) (← Meta.inferType f)
+              (path ++ "." ++ field.toString) bound (head :: parents)
+            fields := fields ++ facts
+            hasProof := hasProof || proofField
+          let role := if hasProof || prop then "certificate" else "data"
+          let kind := if prop then "proposition" else "structure"
+          return (#[← describe head.toString kind role] ++ fields, hasProof || prop)
+      if prop then
+        return (#[← describe head.toString "proposition" "premise"], true)
+  if prop then
+    -- Keep the entire formula under the binder's own path. Even a field
+    -- expressed only with library symbols may encode a substantive assumption.
+    return (#[← describe (owner ++ "." ++ path) "condition" "premise"], true)
+  return (#[], false)
+
+/-- Inspect domains only. An occurrence in a result never counts as a requirement. -/
+def projectInputs (env : Environment) (modules queries : Array String) : IO Json := do
+  let project := Std.HashSet.ofList modules.toList
+  let localDecl := fun n => match env.getModuleIdxFor? n with
+    | none => true
+    | some idx => project.contains env.header.moduleNames[idx]!.toString
+  let act : MetaM (Array Json) := do
+    let mut rows := #[]
+    for q in queries do
+      let n := q.toName
+      let some ci := env.find? n | throwError "Unknown declaration {q}"
+      unless localDecl n do throwError "Expected a project declaration, got {q}"
+      let facts ← Core.withCurrHeartbeats <| Meta.forallTelescope ci.type fun xs _ => do
+        let mut facts := #[]
+        for x in xs do
+          let d ← x.fvarId!.getDecl
+          let (inputs, _) ← inputFacts localDecl q d (some x) d.type d.userName.eraseMacroScopes.toString #[] []
+          facts := facts ++ inputs
+        return facts
+      rows := rows ++ facts
+    return rows
+  let ((rows, _), _) ← (act.run {} {}).toIO
+    {fileName := "<inputs>", fileMap := default} {env := env}
+  return .arr rows
+
 unsafe def main (args : List String) : IO Unit := do
   let [action, dir, marker] := args | throw (IO.userError "Launch via engine.py")
   initSearchPath (← findSysroot)
@@ -1422,7 +1571,8 @@ unsafe def main (args : List String) : IO Unit := do
     | some q => do
       let opts ← q.options.foldlM stageOption (Elab.async.set {} true)
       pure <| (opts.setBool `warningAsError false).setBool `warn.sorry true
-    | none => pure <| (Elab.async.set {} true).setBool `warningAsError true
+    -- Preserve diagnostic severity. 'messages' still requires zero warnings for success.
+    | none => pure <| (Elab.async.set {} true).setBool `warningAsError false
   let mainModule := if stage?.isSome then dir.toName else `LeanSprintSession
   -- A worker owns exactly one header until process exit.
   let started ← IO.monoMsNow
@@ -1472,7 +1622,16 @@ unsafe def main (args : List String) : IO Unit := do
     let msg ← IO.ofExcept (Json.parse line)
     if let .obj _ := msg then
       try
-        if let .ok idx := msg.getObjValAs? Nat "persistSlot" then
+        if (msg.getObjVal? "importedNames").isOk then
+          respond marker (toJson (importedNames env))
+        else if let .ok qs := msg.getObjValAs? (Array String) "signatures" then
+          respond marker (← importedSignatures env qs)
+        else if let .ok idx := msg.getObjValAs? Nat "inputsSlot" then
+          let some s := slots[idx]? | throw <| IO.userError "Missing snapshot"
+          let mods ← IO.ofExcept <| msg.getObjValAs? (Array String) "modules"
+          let qs ← IO.ofExcept <| msg.getObjValAs? (Array String) "queries"
+          respond marker (← projectInputs s.commandState.env mods qs)
+        else if let .ok idx := msg.getObjValAs? Nat "persistSlot" then
           if cutoff == 0 || (loaded.isSome && stored.isNone) then
             throw <| IO.userError "No original dependency regions"
           let path ← IO.ofExcept <| msg.getObjValAs? String "directory"

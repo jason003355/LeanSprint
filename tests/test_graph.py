@@ -1004,6 +1004,43 @@ class Build(unittest.TestCase):
         self.write("Base", self.base + "public axiom extra : False\n")
         self.assertEqual(self.build()["compiled"], 6)
 
+    def test_growing_build_preserves_imports_and_rolls_back_new_units(self):
+        events = []
+        def build(*targets):
+            self.targets = list(targets)
+            return self.build(invalidate=lambda path, ext: events.append((path, ext)))
+
+        build("Demo.Base")
+        base = self.dest / "Demo/Base.olean"
+        before = graph.stamp(base)
+        original = (self.dest / "inputs.json").read_bytes()
+        events.clear()
+        Path("Demo/Next").mkdir()
+        self.write("Next/Extra", "module\npublic import Demo.Base\n"
+                   "public theorem extra : 5 = 5 := stable 5\n")
+        self.write("Next/Top", "module\npublic import Demo.Next.Extra\n"
+                   "public theorem finalResult : 5 = 6 := extra\n")
+        with self.assertRaisesRegex(ValueError, "Demo.Next.Top failed"):
+            build("Demo.Next.Top")
+        self.assertEqual(original, (self.dest / "inputs.json").read_bytes())
+        self.assertEqual(graph.stamp(base), before)
+        self.assertFalse((self.dest / "Demo/Next/Extra.olean").exists())
+        self.assertTrue(from_cache.active(self.root, self.dest))
+        self.write("Next/Top", "module\npublic import Demo.Next.Extra\n"
+                   "public theorem finalResult : 5 = 5 := extra\n")
+        result = build("Demo.Next.Top")
+        self.assertEqual((result["compiled"], result["reused"]), (1, 2))
+        self.assertEqual(graph.stamp(base), before)
+        self.assertNotIn((None, None), events)
+        self.assertFalse(any(m == base for m, _ in events))
+        self.assertTrue(from_cache.active(self.root, self.dest))
+        build("Demo.Base")
+        self.assertIn((None, None), events)
+        self.assertFalse((self.dest / "Demo/Next/Extra.olean").exists())
+        (self.dest / "Demo/Unexpected.olean").write_bytes(b"foreign")
+        with self.assertRaisesRegex(ValueError, "Invalid private library output"):
+            build("Demo.Next.Top")
+
     def test_rollback_stale_inputs_and_corrupt_artifacts(self):
         self.build()
         marker = self.dest / "inputs.json"
@@ -1053,6 +1090,33 @@ class Build(unittest.TestCase):
         self.config.write_text('name="demo"\n[[lean_lib]]\nname="Demo"\nmoreLeanArgs=["-j4"]\n')
         with self.assertRaisesRegex(ValueError, "custom"):
             graph.options(self.root)
+
+    def test_exported_core_definitions_and_independent_claims(self):
+        import audit
+        import contextlib
+        import io
+        self.write("Rules", "module\npublic def Eligible (n : Nat) : Prop := n = n\n"
+                   "public theorem eligibleAll (n : Nat) : Eligible n := Eq.refl n\n")
+        self.write("Data", "theorem zeroOK : 0 = 0 := rfl\n")
+        rows = [dict(id="main", module="Demo.Rules", declaration="eligibleAll", type="∀ n, Eligible n"),
+                dict(id="other", module="Demo.Data", declaration="zeroOK", type="0 = 0")]
+        good = {"Eligible": "fun n : Nat => n = n"}
+        wrong = {"Eligible": "fun n : Nat => n = 0"}
+        with (patch.object(graph, "BASE", self.store),
+              patch.object(graph, "library", return_value=self.root/"compiled/project"),
+              contextlib.redirect_stdout(io.StringIO())):
+            def run(items, defs):
+                return audit.audit_cached(items, self.root, 2, definitions=defs)
+            self.assertEqual(run(rows, good), 0)
+            with patch.object(audit, "once", side_effect=AssertionError("unnecessary recompile")):
+                self.assertEqual(run(rows, good), 0)
+            self.assertEqual(run(rows, wrong), 1)
+            self.assertEqual(run(rows[:1], good), 0)
+            self.assertEqual(run(rows[:1], wrong), 1)
+            self.write("Rules", "module\npublic def Eligible (n : Nat) : Prop := n ≤ n\n"
+                       "public theorem eligibleAll (n : Nat) : Eligible n := Nat.le_refl n\n")
+            self.assertEqual(run(rows, None), 0)
+            self.assertEqual(run(rows, good), 1)
 
     def test_official_library_and_cached_claim_map(self):
         import audit
@@ -1161,5 +1225,11 @@ class Build(unittest.TestCase):
                 self.assertEqual(changed["build"]["compiled"], 6)
                 self.assertGreater(changed["build"]["workers_closed"], 0)
                 self.assertNotEqual(check()["mode"], "hit")
+                self.write("More", "module\npublic import Demo.Both\npublic theorem more : 1 = 1 := bothSides\n")
+                grown = command(modules=[*self.targets, "Demo.More"])
+                self.assertTrue(grown["ok"], grown)
+                self.assertEqual(grown["build"]["compiled"], 1)
+                self.assertEqual(grown["build"]["workers_closed"], 0)
+                self.assertEqual(check()["mode"], "hit")
             finally:
                 service.close()

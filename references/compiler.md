@@ -32,7 +32,9 @@ python "$SKILL/scripts/lean_batch.py" check Paper.Main --axiom Paper.main
 
 Lean reads the import headers. The scheduler gives priority to long dependency chains and runs up to three modules at once with four Lean threads each by default. Adjust `--jobs` and `--threads` to fit available memory. When a file is changing, compile its stable prerequisites first. Use [proof plans](proofs.md) on drafts.
 
-Run `compile` again after saving a group of edits. The active service waits for in-flight checks before publishing changed artifacts. Unaffected readers can keep their imports. The cache key covers the source, flags, pinned environment, compiler executable and dependency signatures. A modern private proof change can leave the public artifacts byte-identical. Legacy and `import all` dependencies account for private changes. A failed build retains the last published library and can reuse successful individual units on the next attempt.
+Run `compile` again after saving a group of edits. The active service waits for in-flight checks before publishing changed artifacts. Extending a compiled branch preserves unchanged imports and their readers. Keep earlier targets in the command when adding an independent branch. Dropping a module from the closure requires a fresh library. A check with a new header can still start a new worker. Inspect `workers_kept`, `workers_closed` and `stats`.
+
+The cache key covers the source, flags, pinned environment, compiler executable and dependency signatures. A modern private proof change can leave the public artifacts byte-identical. Legacy and `import all` dependencies account for private changes. A failed build retains the last published library and can reuse successful individual units on the next attempt.
 
 ## Verify
 

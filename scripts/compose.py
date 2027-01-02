@@ -6,11 +6,13 @@ import argparse
 from collections import Counter
 import json
 from pathlib import Path
+import re
 import shutil
 from tempfile import TemporaryDirectory
 
-from batch import name, stamp
+from batch import Batch, anonymous_sections, header, name, stamp
 from graph import module_path, options
+from premises import without_comments
 from revise import replace
 
 CONFIG = ("lakefile.toml", "lean-toolchain", "lake-manifest.json")
@@ -145,6 +147,63 @@ def compact(obj):
     return json.dumps(obj, ensure_ascii=False, separators=(",", ":"))
 
 
+def regroup(groups, sources):
+    """Combine legacy sources into an explicit draft layout. Keep the proof bodies."""
+    if not isinstance(groups, dict) or not groups:
+        raise ValueError("Supply a nonempty mapping of draft modules to ordered source lists")
+    owner = {}
+    for dest, members in groups.items():
+        name(dest)
+        if not isinstance(members, list) or not members:
+            raise ValueError(f"Expected an ordered source list for {dest}")
+        for n in members:
+            if not isinstance(n, str) or n not in sources or n in owner:
+                raise ValueError(f"Expected an existing source exactly once, got {n!r}")
+            if n.split(".")[0] != dest.split(".")[0]:
+                raise ValueError(f"Keep {n} in its original library")
+            owner[n] = dest
+    if missing := sources.keys() - owner.keys():
+        raise ValueError(f"Unassigned sources: {sorted(missing)}")
+    result = {}
+    for dest, members in groups.items():
+        imports, chunks, seen = {}, [], set()
+        for n in members:
+            text = sources[n].read_text("utf-8-sig")
+            modern, deps, start = header(text, sources[n])
+            if modern:
+                raise ValueError(f"Groups require legacy sources, found a module header in {n}")
+            for d, _ in deps:
+                target = owner.get(d, d)
+                if d not in owner and d in groups:
+                    raise ValueError(f"New name {d} would shadow an external import")
+                if target != dest:
+                    imports[target] = None
+                elif d not in seen:
+                    raise ValueError(f"Place {d} before {n} in {dest}")
+            seen.add(n)
+            lines = text.split("\n")
+            # Keep license comments, including commented-out imports.
+            prefix = "\n".join(lines[:start])
+            visible = without_comments(prefix).split("\n") if start else []
+            comments = []
+            for raw, line in zip(lines[:start], visible, strict=True):
+                if not line.strip():
+                    comments.append(raw)
+                elif not re.fullmatch(r"[ \t]*import[ \t]+[\w.']+[ \t]*", raw):
+                    raise ValueError(f"Use plain import lines in {n} and keep comments on separate lines")
+            body = "\n".join(lines[start:])
+            if len(members) == 1:
+                # Leave the body and its original final newline intact.
+                chunks.extend([*comments, body])
+            elif body.strip() or comments:
+                chunks.extend(["", "-- "+n, *comments])
+                chunks.extend(["section", body])
+                chunks.extend(["end"] * (1 + anonymous_sections(body)))
+        head = "".join(f"import {m}\n" for m in imports)
+        result[dest] = head + "\n".join(chunks) + ("\n" if len(members) > 1 else "")
+    return result, {n: d for n, d in owner.items() if n != d}
+
+
 def run(root, out, *, plan=None, select=()):
     root = root.resolve()
     if out.exists() or out.is_symlink():
@@ -157,6 +216,7 @@ def run(root, out, *, plan=None, select=()):
     before = {p: stamp(p) for p in [*sources.values(), *(root / f for f in CONFIG)]}
     if not all(s[1] for p, s in before.items() if p.name in CONFIG):
         raise ValueError("Use a pinned Lean project with a Lake manifest")
+    moved = None
     if plan is None:
         code = {m: f.read_text("utf-8-sig") for m, f in sources.items()
                 if not select or any(m == n or m.startswith(n+".") for n in select)}
@@ -169,7 +229,10 @@ def run(root, out, *, plan=None, select=()):
         if out.is_relative_to(root):
             raise ValueError("Keep the new checkout outside the source project")
         spec = json.loads(plan.read_text("utf-8-sig"))
-        code = expand(spec, sources)
+        if isinstance(spec, dict) and spec.keys() == {"groups"}:
+            code, moved = regroup(spec["groups"], sources)
+        else:
+            code = expand(spec, sources)
         names = {}
         for mod in set(sources).union(code):
             if mod.split(".")[0] not in libraries:
@@ -186,19 +249,24 @@ def run(root, out, *, plan=None, select=()):
             dest.mkdir()
             for f in CONFIG:
                 shutil.copyfile(root / f, dest / f)
-            for mod in set(code).union(sources):
+            output_modules = code if moved is not None else set(code).union(sources)
+            for mod in output_modules:
                 target = dest / module_path(mod).with_suffix(".lean")
                 target.parent.mkdir(exist_ok=True, parents=True)
                 if mod in code:
                     target.write_text(code[mod], "utf-8", newline="\n")
                 else:
                     shutil.copyfile(sources[mod], target)
+            if moved is not None:
+                # Contracting nodes in an acyclic graph can create an import cycle.
+                Batch(dest, dest / ".lake/build/lib/lean", list(code), all_sources=True)
         if any(stamp(p) != s for p, s in before.items()):
             raise ValueError("Inputs changed while composing the new draft")
         if out.exists():
             raise ValueError("Output path already exists")
         dest.rename(out)
     return dict(scope="draft_sources" if plan else "source_blocks", modules=len(code),
+                **({"relocated": moved} if moved is not None else {}),
                 blocks=len(spec.get("blocks", {})), source_chars=sum(len(s) for s in code.values()),
                 compact_json_chars=len(compact(spec)), replaced=sorted(sources.keys() & code.keys()) if plan else [])
 

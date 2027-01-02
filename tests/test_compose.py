@@ -51,6 +51,55 @@ class Compose(unittest.TestCase):
             with self.assertRaises(ValueError):
                 compose.expand(dict(blocks={"x": "abc"}, modules={key: [entry]}), {})
 
+    def test_explicit_groups_preserve_bodies_and_rewrite_imports_only_in_the_draft(self):
+        with TemporaryDirectory() as tmp:
+            old, plan, out = [Path(tmp) / s for s in ("old", "layout.json", "new")]
+            (old / "Demo").mkdir(parents=True)
+            (old / "lakefile.toml").write_text('name = "Demo"\n[[lean_lib]]\nname = "Demo"\n')
+            (old / "lake-manifest.json").write_text("{}")
+            (old / "lean-toolchain").write_text("leanprover/lean4:v4.36.0")
+            base = "/- Copyright\nimport Fake\n-/\nimport Init\nnoncomputable section\ndef x := 1\n"
+            proof = "theorem ok : x = 1 := rfl"
+            (old / "Demo/A.lean").write_text(base, encoding="utf-8")
+            (old / "Demo/B.lean").write_text("import Demo.A\nimport Init\n"+proof)
+            (old / "Demo/C.lean").write_text("import Demo.B\nexample : x = 1 := ok\n")
+            (old / "Demo.lean").write_text("import Demo.C\nimport Demo.B\n")
+            groups = {"Demo.Core": ["Demo.A", "Demo.B"], "Demo.C": ["Demo.C"], "Demo": ["Demo"]}
+            plan.write_text(json.dumps({"groups": groups}))
+            result = compose.run(old, out, plan=plan)
+            self.assertEqual(result["scope"], "draft_sources")
+            self.assertEqual(result["relocated"], {"Demo.A": "Demo.Core", "Demo.B": "Demo.Core"})
+            self.assertFalse((out / "Demo/A.lean").exists())
+            self.assertEqual((old / "Demo/A.lean").read_text(), base)
+            core = (out / "Demo/Core.lean").read_text()
+            self.assertIn("/- Copyright\nimport Fake\n-/", core)
+            self.assertEqual(core.count("import Init"), 1)
+            self.assertIn("def x := 1\n\nend\nend\n", core)
+            self.assertIn(proof, core)
+            self.assertEqual((out / "Demo/C.lean").read_text(),
+                             "import Demo.Core\nexample : x = 1 := ok\n")
+            self.assertEqual((out / "Demo.lean").read_text(), "import Demo.C\nimport Demo.Core\n")
+            cycle = {"Demo.Core": ["Demo.A", "Demo.C"], "Demo.B": ["Demo.B"], "Demo": ["Demo"]}
+            plan.write_text(json.dumps({"groups": cycle}))
+            with self.assertRaisesRegex(ValueError, "cycle"):
+                compose.run(old, Path(tmp) / "cycle", plan=plan)
+            self.assertFalse((Path(tmp) / "cycle").exists())
+
+    def test_groups_reject_missing_duplicate_or_ambiguous_sources(self):
+        with TemporaryDirectory() as tmp:
+            root = Path(tmp)
+            sources = {"D.A": root / "A.lean", "D.B": root / "B.lean"}
+            sources["D.B"].write_text("import D.A\nexample : True := trivial")
+            sources["D.A"].write_text("import Init\ndef a := 1")
+            for bad in ([], {}, {"D": []}, {"D": ["D.A"]}, {"D": ["D.B", "D.A"]},
+                        {"D": ["D.A", "D.A"]}, {"X": ["D.A", "D.B"]}, {"D": ["D.C"]}):
+                with self.assertRaises(ValueError):
+                    compose.regroup(bad, sources)
+            for header in ("import Init -- license", "module", "import D.New"):
+                sources["D.A"].write_text(header+"\ndef a := 1")
+                with self.assertRaises(ValueError):
+                    compose.regroup({"D.New": ["D.A", "D.B"]}, sources)
+
 
 if __name__ == "__main__":
     unittest.main()
