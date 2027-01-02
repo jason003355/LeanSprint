@@ -111,7 +111,7 @@ Each row shows the latest recorded run for that task. Times (mm:ss) include proo
 | 65 | [Lie theory · Prop. 6.7](https://github.com/facebookresearch/autoformbench/tree/af1aa38fd44e019e566bce0b5a168609a886d8e6/workspaces/lie_proposition_6_7_abstract) | 05:57 | 09:05 |
 | 66 | [Lie theory · Thm. 13.1](https://github.com/facebookresearch/autoformbench/tree/af1aa38fd44e019e566bce0b5a168609a886d8e6/workspaces/lie_theorem_13_1_poincare_birkhoff_witt) | 19:09 | 20:26 |
 | 67 | [Lie theory · Thm. 26.4](https://github.com/facebookresearch/autoformbench/tree/af1aa38fd44e019e566bce0b5a168609a886d8e6/workspaces/lie_theorem_26_4_weyl_character_formula) | Unfinished | Timeout |
-| 68 | [Lie theory · Thm. 21.10](https://github.com/facebookresearch/autoformbench/tree/af1aa38fd44e019e566bce0b5a168609a886d8e6/workspaces/lie_theorem_21_10) | 29:19 | 25:33 |
+| 68 | [Lie theory · Thm. 21.10](https://github.com/facebookresearch/autoformbench/tree/af1aa38fd44e019e566bce0b5a168609a886d8e6/workspaces/lie_theorem_21_10) | Timeout | Timeout |
 | 69 | [Lie theory · Prop. 26.8](https://github.com/facebookresearch/autoformbench/tree/af1aa38fd44e019e566bce0b5a168609a886d8e6/workspaces/lie_proposition_26_8) | Timeout | Timeout |
 | 70 | [Lie theory · Thm. 14.6](https://github.com/facebookresearch/autoformbench/tree/af1aa38fd44e019e566bce0b5a168609a886d8e6/workspaces/lie_theorem14_6) | 29:17 | Timeout |
 | 71 | [Lie theory · Prop. 17.2](https://github.com/facebookresearch/autoformbench/tree/af1aa38fd44e019e566bce0b5a168609a886d8e6/workspaces/lie_proposition_17_2) | 05:55 | 09:58 |
@@ -119,7 +119,7 @@ Each row shows the latest recorded run for that task. Times (mm:ss) include proo
 | 73 | [Lie theory · Prop. 1.18](https://github.com/facebookresearch/autoformbench/tree/af1aa38fd44e019e566bce0b5a168609a886d8e6/workspaces/lie_proposition_1_18) | 12:29 | 14:54 |
 | 74 | [Lie theory · Prop. 12.4](https://github.com/facebookresearch/autoformbench/tree/af1aa38fd44e019e566bce0b5a168609a886d8e6/workspaces/lie_proposition_12_4) | 05:08 | 08:18 |
 
-**Summary** · 74 tasks across six subjects. Both tools finished 65 tasks within the time limit. On one task only LeanSprint finished, and on eight tasks neither tool finished.
+**Summary** · 74 tasks across six subjects. Both tools finished 64 tasks within the time limit. On one task only LeanSprint finished, and on nine tasks neither tool finished.
 
 ## License and citation
 
